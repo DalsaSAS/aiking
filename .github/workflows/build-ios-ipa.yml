@@ -1,0 +1,50 @@
+name: Build iOS IPA (AltStore Unsigned)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build-ios-ipa:
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Expo prebuild (iOS)
+        run: npx expo prebuild --platform ios --clean
+
+      - name: Build unsigned Release .app
+        run: |
+          xcodebuild \
+            -workspace ios/Aiking.xcworkspace \
+            -scheme Aiking \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath ios/build \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: Package Aiking.ipa
+        run: |
+          mkdir -p build_ipa/Payload
+          cp -R ios/build/Build/Products/Release-iphoneos/Aiking.app build_ipa/Payload/
+          cd build_ipa
+          zip -r -y ../Aiking.ipa Payload
+
+      - name: Upload Aiking.ipa artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Aiking-ios-unsigned
+          path: Aiking.ipa
+          if-no-files-found: error

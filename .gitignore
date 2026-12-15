@@ -1,0 +1,32 @@
+# Dipendenze e Expo
+node_modules/
+.expo/
+.expo-shared/
+dist/
+web-build/
+expo-env.d.ts
+
+# Build nativi e cache
+/ios/
+/android/
+*.ipa
+*.tsbuildinfo
+.metro-health-check*
+npm-debug.*
+yarn-debug.*
+yarn-error.*
+
+# Sistema e editor
+.DS_Store
+Thumbs.db
+
+# Database locali, backup generati e segreti
+*.db
+*.db-journal
+*.sqlite
+.env*
+!.env.example
+
+# Skill AI locali
+.agents/
+skills-lock.json
