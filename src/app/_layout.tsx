@@ -15,6 +15,7 @@ import {
   ThemeProvider,
 } from 'expo-router/react-navigation';
 import Stack from 'expo-router/stack';
+import * as ScreenOrientation from 'expo-screen-orientation';
 import { initDatabase } from '@/db/database';
 import { useThemeColors } from '@/theme';
 
@@ -42,6 +43,9 @@ export default function RootLayout() {
 
   useEffect(() => {
     bootDatabase();
+    void ScreenOrientation.lockAsync(
+      ScreenOrientation.OrientationLock.PORTRAIT_UP
+    ).catch(() => {});
   }, [bootDatabase]);
 
   return (

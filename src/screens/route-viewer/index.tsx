@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -12,6 +12,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
 import * as MediaLibrary from 'expo-media-library';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
+import * as ScreenOrientation from 'expo-screen-orientation';
 import * as Sharing from 'expo-sharing';
 import { captureRef } from 'react-native-view-shot';
 import { RouteViewerSheet } from '@/components/route-viewer-sheet';
@@ -159,6 +160,21 @@ export function RouteViewerScreen() {
       void loadRouteById(activeRouteId);
     }, [activeRouteId, loadRouteById])
   );
+
+  useEffect(() => {
+    const targetLock = isFullscreen
+      ? ScreenOrientation.OrientationLock.DEFAULT
+      : ScreenOrientation.OrientationLock.PORTRAIT_UP;
+    void ScreenOrientation.lockAsync(targetLock).catch(() => {});
+  }, [isFullscreen]);
+
+  useEffect(() => {
+    return () => {
+      void ScreenOrientation.lockAsync(
+        ScreenOrientation.OrientationLock.PORTRAIT_UP
+      ).catch(() => {});
+    };
+  }, []);
 
   const currentIndex = useMemo(
     () => siblingRoutes.findIndex((r) => r.id === activeRouteId),
@@ -657,7 +673,11 @@ export function RouteViewerScreen() {
                 pointerEvents="box-none"
                 style={[
                   styles.fullscreenTitleWrapper,
-                  { top: Math.max(14, insets.top + 10) },
+                  {
+                    top: Math.max(14, insets.top + 10),
+                    left: Math.max(16, insets.left + 16),
+                    right: Math.max(68, insets.right + 68),
+                  },
                 ]}
               >
                 <View style={styles.fullscreenTitlePill}>
@@ -691,6 +711,7 @@ export function RouteViewerScreen() {
                 styles.fullscreenCornerButton,
                 {
                   top: isFullscreen ? Math.max(12, insets.top + 8) : 12,
+                  right: isFullscreen ? Math.max(12, insets.right + 12) : 12,
                   opacity: pressed ? 0.72 : 1,
                 },
               ]}
@@ -716,6 +737,7 @@ export function RouteViewerScreen() {
                   style={({ pressed }) => [
                     styles.canvasCircleButton,
                     styles.sideArrowLeft,
+                    { left: isFullscreen ? Math.max(12, insets.left + 12) : 12 },
                     !hasPrev && styles.sideArrowDisabled,
                     pressed && hasPrev && styles.sideArrowPressed,
                   ]}
@@ -734,6 +756,7 @@ export function RouteViewerScreen() {
                   style={({ pressed }) => [
                     styles.canvasCircleButton,
                     styles.sideArrowRight,
+                    { right: isFullscreen ? Math.max(12, insets.right + 12) : 12 },
                     !hasNext && styles.sideArrowDisabled,
                     pressed && hasNext && styles.sideArrowPressed,
                   ]}
@@ -749,6 +772,8 @@ export function RouteViewerScreen() {
                   styles.holdTooltip,
                   {
                     bottom: isFullscreen ? Math.max(16, insets.bottom + 12) : 12,
+                    left: isFullscreen ? Math.max(16, insets.left + 16) : 16,
+                    right: isFullscreen ? Math.max(16, insets.right + 16) : 16,
                   },
                 ]}
               >
