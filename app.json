@@ -17,6 +17,7 @@
       }
     },
     "android": {
+      "package": "com.aiking.wall",
       "adaptiveIcon": {
         "backgroundColor": "#F1F3F0",
         "foregroundImage": "./assets/images/android-icon-foreground.png",
