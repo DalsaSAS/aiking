@@ -293,6 +293,6 @@ describe('geometry', () => {
       200,
       200
     );
-    expect(Math.hypot(packedPos.x - 57, packedPos.y - 57)).toBeLessThanOrEqual(26);
+    expect(Math.hypot(packedPos.x - 57, packedPos.y - 57)).toBeLessThanOrEqual(20);
   });
 });

@@ -440,8 +440,8 @@ export function layoutHoldBadges(
   obstacleBoxes: readonly RectBox[],
   canvasWidth: number,
   canvasHeight: number,
-  gap = 2.5,
-  margin = 2.5
+  gap = 1.1,
+  margin = 2
 ): BadgeLayoutResult[] {
   if (items.length === 0 || canvasWidth <= 0 || canvasHeight <= 0) {
     return [];
@@ -449,7 +449,7 @@ export function layoutHoldBadges(
 
   const placedBadges: RectBox[] = [];
   const results: BadgeLayoutResult[] = [];
-  const pad = 1.25;
+  const pad = 1.0;
 
   for (const item of items) {
     const { anchorBounds, width: bw, height: bh } = item;
@@ -457,13 +457,17 @@ export function layoutHoldBadges(
     const hh = bh / 2;
     const cx = (anchorBounds.left + anchorBounds.right) / 2;
     const cy = (anchorBounds.top + anchorBounds.bottom) / 2;
+    const cornerInsetX = (anchorBounds.right - anchorBounds.left) * 0.16;
+    const cornerInsetY = (anchorBounds.bottom - anchorBounds.top) * 0.16;
 
     const minX = Math.min(canvasWidth / 2, hw + margin);
     const maxX = Math.max(minX, canvasWidth - hw - margin);
     const minY = Math.min(canvasHeight / 2, hh + margin);
     const maxY = Math.max(minY, canvasHeight - hh - margin);
 
-    const ringOffsets = [gap, gap + Math.min(3.5, Math.max(1.5, bh * 0.4))];
+    // Profile C ("Vicino"): preferred gap (~1.1px), strict outer cap (~2.5px)
+    const outerGap = Math.max(gap, Math.min(gap + 1.4, gap * 2.25));
+    const ringOffsets = outerGap > gap + 0.05 ? [gap, outerGap] : [gap];
 
     let bestX = clampRange(cx, minX, maxX);
     let bestY = clampRange(anchorBounds.top - hh - gap, minY, maxY);
@@ -471,16 +475,28 @@ export function layoutHoldBadges(
 
     for (let ringIdx = 0; ringIdx < ringOffsets.length; ringIdx += 1) {
       const d = ringOffsets[ringIdx];
-      const diag = d * 0.72;
+      const diag = d * 0.65;
       const candidates: ReadonlyArray<[number, number]> = [
         [cx, anchorBounds.top - hh - d],
         [cx, anchorBounds.bottom + hh + d],
         [anchorBounds.right + hw + d, cy],
         [anchorBounds.left - hw - d, cy],
-        [anchorBounds.right + hw + diag, anchorBounds.top - hh - diag],
-        [anchorBounds.left - hw - diag, anchorBounds.top - hh - diag],
-        [anchorBounds.right + hw + diag, anchorBounds.bottom + hh + diag],
-        [anchorBounds.left - hw - diag, anchorBounds.bottom + hh + diag],
+        [
+          anchorBounds.right - cornerInsetX + hw + diag,
+          anchorBounds.top + cornerInsetY - hh - diag,
+        ],
+        [
+          anchorBounds.left + cornerInsetX - hw - diag,
+          anchorBounds.top + cornerInsetY - hh - diag,
+        ],
+        [
+          anchorBounds.right - cornerInsetX + hw + diag,
+          anchorBounds.bottom - cornerInsetY + hh + diag,
+        ],
+        [
+          anchorBounds.left + cornerInsetX - hw - diag,
+          anchorBounds.bottom - cornerInsetY + hh + diag,
+        ],
       ];
 
       for (let dirIdx = 0; dirIdx < candidates.length; dirIdx += 1) {
@@ -508,12 +524,12 @@ export function layoutHoldBadges(
 
         const edgeClampPenalty =
           (Math.abs(rawX - x) + Math.abs(rawY - y)) * 6;
-        const distPenalty = Math.hypot(x - cx, y - cy) * 1.4;
-        const orderTieBreaker = ringIdx * 10 + dirIdx * 0.2;
+        const distPenalty = Math.hypot(x - cx, y - cy) * 3.0;
+        const orderTieBreaker = ringIdx * 14 + dirIdx * 0.25;
 
         const score =
-          badgePenalty * 25 +
-          holdPenalty * 8 +
+          badgePenalty * 28 +
+          holdPenalty * 7 +
           edgeClampPenalty +
           distPenalty +
           orderTieBreaker;
@@ -525,7 +541,7 @@ export function layoutHoldBadges(
         }
       }
 
-      if (bestScore < 12) {
+      if (bestScore < 10) {
         break;
       }
     }

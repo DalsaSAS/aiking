@@ -539,7 +539,7 @@ export const HoldOverlay = React.memo(function HoldOverlay({
       obstacles,
       width,
       height,
-      2 * badgeScale,
+      1.1 * badgeScale,
       2 * badgeScale
     );
 
