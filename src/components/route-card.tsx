@@ -14,8 +14,8 @@ import { FOOT_RULE_LABELS, ROUTE_TYPE_LABELS } from '@/constants';
 import {
   BoulderIcon,
   CheckIcon,
-  GiroIcon,
   HeartIcon,
+  RockWallIcon,
 } from '@/screens/shared/icons';
 import { useThemeColors } from '@/theme';
 import type { FontGrade, Route } from '@/types/climbing';
@@ -35,22 +35,6 @@ const ITALIAN_SHORT_MONTHS = [
   'nov',
   'dic',
 ] as const;
-
-function getSetterInitials(setterName?: string): string | null {
-  const trimmed = setterName?.trim();
-  if (!trimmed) {
-    return null;
-  }
-  const parts = trimmed.split(/\s+/).filter(Boolean);
-  if (parts.length >= 2) {
-    const first = Array.from(parts[0])[0] ?? '';
-    const second = Array.from(parts[1])[0] ?? '';
-    const initials = `${first}${second}`.toUpperCase();
-    return initials || null;
-  }
-  const letters = Array.from(parts[0] ?? '').slice(0, 2).join('').toUpperCase();
-  return letters || null;
-}
 
 function formatShortItalianDate(isoDate: string): string {
   const parsed = new Date(isoDate);
@@ -108,7 +92,6 @@ export const RouteCard = React.memo(function RouteCard({
     route.gradeFont,
     route.secondaryGradeFont
   );
-  const setterInitials = getSetterInitials(route.setterName);
   const subtitle = route.setterName?.trim() || ROUTE_TYPE_LABELS[route.type];
   const stepLabel =
     stepCount != null
@@ -158,15 +141,8 @@ export const RouteCard = React.memo(function RouteCard({
                     },
                   ]}
                 >
-                  {setterInitials ? (
-                    <Text
-                      style={[styles.avatarInitials, { color: gradeColor }]}
-                      numberOfLines={1}
-                    >
-                      {setterInitials}
-                    </Text>
-                  ) : route.type === 'giro' ? (
-                    <GiroIcon size={20} color={gradeColor} />
+                  {route.type === 'giro' ? (
+                    <RockWallIcon size={20} color={gradeColor} />
                   ) : (
                     <BoulderIcon size={20} color={gradeColor} />
                   )}
@@ -371,11 +347,6 @@ const styles = StyleSheet.create({
     borderWidth: 2,
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  avatarInitials: {
-    fontSize: 16,
-    fontWeight: '800',
-    letterSpacing: 0.4,
   },
   connectorLine: {
     flex: 1,

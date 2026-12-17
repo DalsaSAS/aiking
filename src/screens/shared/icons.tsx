@@ -285,3 +285,121 @@ export function CheckIcon({ size = 14, color = '#FFFFFF' }: IconProps) {
     </Svg>
   );
 }
+
+export function RockWallIcon({ size = 22, color = '#0F172A' }: IconProps) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Polygon
+        points="5,20 6.5,10.5 10.5,4 16.5,3.5 19,10 18.5,20"
+        stroke={color}
+        strokeWidth={2}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <Path
+        d="M11.5 4.5L12.5 11L10.5 19.5"
+        stroke={color}
+        strokeWidth={1.6}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <Circle cx="8.8" cy="13.5" r="1.3" fill={color} />
+      <Circle cx="15.4" cy="8.5" r="1.3" fill={color} />
+      <Circle cx="15.2" cy="15.5" r="1.3" fill={color} />
+    </Svg>
+  );
+}
+
+export function MoreDotsIcon({ size = 22, color = '#FFFFFF' }: IconProps) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Circle cx="5" cy="12" r="1.8" fill={color} />
+      <Circle cx="12" cy="12" r="1.8" fill={color} />
+      <Circle cx="19" cy="12" r="1.8" fill={color} />
+    </Svg>
+  );
+}
+
+export function ShareIcon({ size = 18, color = '#FFFFFF' }: IconProps) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Path
+        d="M8 7l4-4 4 4"
+        stroke={color}
+        strokeWidth={2}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <Line
+        x1="12"
+        y1="3"
+        x2="12"
+        y2="15"
+        stroke={color}
+        strokeWidth={2}
+        strokeLinecap="round"
+      />
+      <Path
+        d="M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7"
+        stroke={color}
+        strokeWidth={2}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </Svg>
+  );
+}
+
+export function EditIcon({ size = 18, color = '#FFFFFF' }: IconProps) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Path
+        d="M16.862 3.487a2.1 2.1 0 1 1 2.97 2.97L8.25 18.04 4 19.5l1.46-4.25L16.862 3.487z"
+        stroke={color}
+        strokeWidth={2}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <Path
+        d="M14.5 5.85l3.65 3.65"
+        stroke={color}
+        strokeWidth={2}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </Svg>
+  );
+}
+
+export function ContrastIcon({ size = 18, color = '#FFFFFF' }: IconProps) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Circle cx="12" cy="12" r="9" stroke={color} strokeWidth={2} />
+      <Path d="M12 3a9 9 0 0 1 0 18V3z" fill={color} />
+    </Svg>
+  );
+}
+
+export function ImageIcon({ size = 18, color = '#FFFFFF' }: IconProps) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Rect
+        x="3"
+        y="4"
+        width="18"
+        height="16"
+        rx="2"
+        stroke={color}
+        strokeWidth={2}
+      />
+      <Circle cx="8.5" cy="9.5" r="1.5" fill={color} />
+      <Path
+        d="M21 15.5l-4.5-4.5-6 6-2.5-2.5L3 19.5"
+        stroke={color}
+        strokeWidth={2}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </Svg>
+  );
+}

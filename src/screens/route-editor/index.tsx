@@ -706,20 +706,31 @@ export function RouteEditorScreen() {
                   ]}
                 />
 
-                <TextInput
-                  value={notes}
-                  onChangeText={setNotes}
-                  placeholder="Note generali (opzionale, es. partenza seduto)"
-                  placeholderTextColor={colors.mutedText}
-                  style={[
-                    styles.notesInput,
-                    {
-                      color: colors.text,
-                      backgroundColor: colors.surface,
-                      borderColor: colors.border,
-                    },
-                  ]}
-                />
+                <View style={styles.commentsField}>
+                  <Text
+                    style={[styles.commentsLabel, { color: colors.mutedText }]}
+                  >
+                    Commenti / Note
+                  </Text>
+                  <TextInput
+                    value={notes}
+                    onChangeText={setNotes}
+                    placeholder="Commenti / Note (opzionale, es. partenza seduto, beta...)"
+                    placeholderTextColor={colors.mutedText}
+                    multiline
+                    numberOfLines={3}
+                    textAlignVertical="top"
+                    maxLength={500}
+                    style={[
+                      styles.commentsTextarea,
+                      {
+                        color: colors.text,
+                        backgroundColor: colors.surface,
+                        borderColor: colors.border,
+                      },
+                    ]}
+                  />
+                </View>
               </View>
             ) : null}
           </View>
@@ -1212,6 +1223,21 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderRadius: 10,
     paddingHorizontal: 10,
+    fontSize: 13,
+  },
+  commentsField: {
+    gap: 4,
+  },
+  commentsLabel: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  commentsTextarea: {
+    minHeight: 74,
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 10,
     fontSize: 13,
   },
   canvasWrapper: {

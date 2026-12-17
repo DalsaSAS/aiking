@@ -13,7 +13,8 @@
 │   │   ├── wall-canvas/           # Canvas Pinch/Pan/Swipe/Lasso SVG + HoldOverlay + ExportPoster
 │   │   ├── grade-filter-bar.tsx   # Filtro orizzontale gradi Fontainebleau
 │   │   ├── setter-filter-bar.tsx  # Filtro orizzontale tracciatori
-│   │   ├── route-card.tsx         # Card memoizzata per FlashList + Link.Menu
+│   │   ├── route-card.tsx         # Card memoizzata per FlashList (avatar masso/parete + Link.Menu)
+│   │   ├── route-viewer-sheet.tsx # Pannello inferiore scuro del visualizzatore (grado, Chiuso, pillole, note)
 │   │   └── step-rule-editor-modal.tsx # Form regole singolo movimento (StepRuleForm)
 │   ├── screens/                   # route-list, wall-settings, wall-mapper, route-editor, route-viewer
 │   ├── db/                        # Inizializzazione/migrazioni expo-sqlite e repository CRUD
@@ -33,9 +34,9 @@
 
 ## Componenti e flusso principale
 1. **Inizializzazione muro (`wall-mapper` / `wall-seed.json`)**: foto muro principale + eventuale muro secondario (`wallId = 2`); Cerchio e Lasso adattano raggio, step e spessore alla scala reale (`computeWallHoldScale`).
-2. **Tracciatura (`route-editor` + `StepRuleForm`)**: nome, grado Font (con eventuale doppio top `7A-7B`), tracciatore opzionale (`setterName`), regola piedi (`obligated` / `free` / `marked_only`); selezione prese mappate o disegno libero con numero facoltativo (`stepOrder = 0` senza numero), multi-passaggio (`3 · 14`), ruolo (incluso `kneebar`), arto e accoppio.
-3. **Lista & Filtri (`route-list`)**: barra ricerca + pannello filtri collassabile in AND (stato `Tutti`/`Preferiti`/`Da chiudere`/`Chiusi`, `GradeFilterBar`, `SetterFilterBar`), CTA a pillola rossa e `FlashList` di `RouteCard` con fascia laterale/grado colorati per fascia Font (`getGradeRangeColor`) e toggle locali `Chiuso ✓` / `Preferito ♥`.
-4. **Visualizzazione & Export (`route-viewer`)**: zoom/pan su UI thread, swipe orizzontale tra tracciati della stessa sezione a zoom `1×`, controlli circolari sovrapposti al muro (Fullscreen in alto a destra e frecce laterali), maschera SVG `evenodd` (~40%), bordi sottili ed etichette senza box ancorate vicino alla presa (`layoutHoldBadges`), export PNG (`react-native-view-shot`) e backup JSON.
+2. **Tracciatura (`route-editor` + `StepRuleForm`)**: nome, grado Font (con eventuale doppio top `7A-7B`), tracciatore opzionale (`setterName`), regola piedi (`obligated` / `free` / `marked_only`) e area di testo multilinea `Commenti / Note` (`notes`); selezione prese mappate o disegno libero con numero facoltativo (`stepOrder = 0` senza numero), multi-passaggio (`3 · 14`), ruolo (incluso `kneebar`), arto e accoppio.
+3. **Lista & Filtri (`route-list`)**: barra ricerca + pannello filtri collassabile in AND (stato `Tutti`/`Preferiti`/`Da chiudere`/`Chiusi`, `GradeFilterBar`, `SetterFilterBar`), CTA a pillola rossa e `FlashList` di `RouteCard` con fascia laterale/grado colorati per fascia Font (`getGradeRangeColor`), avatar circolare (`BoulderIcon` / `RockWallIcon`) e toggle locali `Chiuso ✓` / `Preferito ♥`.
+4. **Visualizzazione & Export (`route-viewer` + `RouteViewerSheet`)**: barra superiore edge-to-edge colorata per fascia grado con menu `•••` (Modifica, PNG, JSON, Elimina), zoom/pan su UI thread, swipe orizzontale a zoom `1×`, controlli circolari sovrapposti al muro (Fullscreen e frecce laterali), tooltip flottante al tocco presa, pannello inferiore scuro (`Chiuso ✓`, pillole azioni, tracciatore/data, riquadro `Commenti / Note`), maschera SVG `evenodd` (~40%), etichette ancorate (`layoutHoldBadges`), export PNG (`react-native-view-shot`) e backup JSON.
 
 ## Interfacce e dati chiave
 - **SQLite (`expo-sqlite`)**: `wall` (muro principale e secondario), `holds` (geometrie normalizzate `0..1` per `wall_id`), `routes` (`type`, `grade_font`, `secondary_grade_font`, `foot_rule`, `setter_name`, `is_completed`, `is_favorite`), `route_steps` (`wall_id`, `step_order` dove `0` = senza numero, `hold_id` / `freehand_path_json`, `role` incluso `kneebar`, `top_grade`, `limb`, `match_rule`).

@@ -3,36 +3,36 @@ import {
   ActivityIndicator,
   Alert,
   Pressable,
-  ScrollView,
+  StatusBar,
   StyleSheet,
   Text,
   View,
 } from 'react-native';
-import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
 import * as MediaLibrary from 'expo-media-library';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import * as Sharing from 'expo-sharing';
 import { captureRef } from 'react-native-view-shot';
+import { RouteViewerSheet } from '@/components/route-viewer-sheet';
 import { WallCanvas } from '@/components/wall-canvas';
 import { ExportPoster } from '@/components/wall-canvas/export-poster';
 import {
-  FOOT_RULE_LABELS,
-  MATCH_RULE_LABELS,
   MATCH_RULE_SYMBOLS,
-  ROUTE_TYPE_LABELS,
-  STEP_LIMB_LABELS,
   STEP_LIMB_TAGS,
   STEP_ROLE_LABELS,
   WALL_PRIMARY_ID,
   WALL_SECONDARY_ID,
 } from '@/constants';
 import {
+  deleteRoute,
   exportSingleRouteJson,
   getRouteWithSteps,
   getWalls,
   listHolds,
   listRoutes,
+  toggleRouteCompleted,
+  toggleRouteFavorite,
 } from '@/db/repository';
 import { shareJsonFile } from '@/screens/shared/file-share';
 import {
@@ -40,8 +40,9 @@ import {
   ChevronRightIcon,
   CollapseIcon,
   ExpandIcon,
+  MoreDotsIcon,
 } from '@/screens/shared/icons';
-import { HOLD_ROLE_COLORS, useThemeColors } from '@/theme';
+import { useThemeColors } from '@/theme';
 import type {
   FontGrade,
   Hold,
@@ -51,7 +52,11 @@ import type {
   RouteWithSteps,
   Wall,
 } from '@/types/climbing';
-import { formatRouteGrade, isValidFontGrade } from '@/utils/font-grades';
+import {
+  formatRouteGrade,
+  getGradeRangeColor,
+  isValidFontGrade,
+} from '@/utils/font-grades';
 import { isPointInPolygon } from '@/utils/geometry';
 
 function isPointNearPath(
@@ -262,16 +267,114 @@ export function RouteViewerScreen() {
     [route]
   );
 
-  const handleSelectStepChip = useCallback((step: RouteStep) => {
-    if (step.holdId) {
-      setSelectedHoldId(step.holdId);
-      setSelectedStepId(step.id);
-      setSelectedStepOrder(step.stepOrder > 0 ? step.stepOrder : null);
-    } else {
-      setSelectedHoldId(null);
-      setSelectedStepId(step.id);
-      setSelectedStepOrder(step.stepOrder > 0 ? step.stepOrder : null);
+  const gradeColor = route
+    ? getGradeRangeColor(route.gradeFont, route.secondaryGradeFont)
+    : colors.accentCta;
+
+  const handleToggleCompleted = useCallback(async () => {
+    if (!route) {
+      return;
     }
+    const targetId = route.id;
+    const previousValue = Boolean(route.isCompleted);
+    const optimisticValue = !previousValue;
+
+    setRoute((prev) =>
+      prev && prev.id === targetId
+        ? { ...prev, isCompleted: optimisticValue }
+        : prev
+    );
+    setSiblingRoutes((prev) =>
+      prev.map((item) =>
+        item.id === targetId
+          ? { ...item, isCompleted: optimisticValue }
+          : item
+      )
+    );
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+
+    try {
+      const persisted = await toggleRouteCompleted(targetId);
+      setRoute((prev) =>
+        prev && prev.id === targetId
+          ? { ...prev, isCompleted: persisted }
+          : prev
+      );
+      setSiblingRoutes((prev) =>
+        prev.map((item) =>
+          item.id === targetId ? { ...item, isCompleted: persisted } : item
+        )
+      );
+    } catch (error) {
+      console.error('Errore aggiornamento stato completato:', error);
+      setRoute((prev) =>
+        prev && prev.id === targetId
+          ? { ...prev, isCompleted: previousValue }
+          : prev
+      );
+      setSiblingRoutes((prev) =>
+        prev.map((item) =>
+          item.id === targetId
+            ? { ...item, isCompleted: previousValue }
+            : item
+        )
+      );
+    }
+  }, [route]);
+
+  const handleToggleFavorite = useCallback(async () => {
+    if (!route) {
+      return;
+    }
+    const targetId = route.id;
+    const previousValue = Boolean(route.isFavorite);
+    const optimisticValue = !previousValue;
+
+    setRoute((prev) =>
+      prev && prev.id === targetId
+        ? { ...prev, isFavorite: optimisticValue }
+        : prev
+    );
+    setSiblingRoutes((prev) =>
+      prev.map((item) =>
+        item.id === targetId
+          ? { ...item, isFavorite: optimisticValue }
+          : item
+      )
+    );
+    void Haptics.selectionAsync();
+
+    try {
+      const persisted = await toggleRouteFavorite(targetId);
+      setRoute((prev) =>
+        prev && prev.id === targetId
+          ? { ...prev, isFavorite: persisted }
+          : prev
+      );
+      setSiblingRoutes((prev) =>
+        prev.map((item) =>
+          item.id === targetId ? { ...item, isFavorite: persisted } : item
+        )
+      );
+    } catch (error) {
+      console.error('Errore aggiornamento stato preferito:', error);
+      setRoute((prev) =>
+        prev && prev.id === targetId
+          ? { ...prev, isFavorite: previousValue }
+          : prev
+      );
+      setSiblingRoutes((prev) =>
+        prev.map((item) =>
+          item.id === targetId
+            ? { ...item, isFavorite: previousValue }
+            : item
+        )
+      );
+    }
+  }, [route]);
+
+  const handleToggleDimming = useCallback(() => {
+    setDimmingEnabled((prev) => !prev);
     void Haptics.selectionAsync();
   }, []);
 
@@ -383,163 +486,150 @@ export function RouteViewerScreen() {
     }
   }, [exporting, route, savePngToGallery, sharePngFile, wall]);
 
+  const handleConfirmDelete = useCallback(() => {
+    if (!route) {
+      return;
+    }
+    const targetRoute = route;
+    Alert.alert(
+      'Elimina tracciato',
+      `Vuoi eliminare definitivamente "${targetRoute.name}"?`,
+      [
+        { text: 'Annulla', style: 'cancel' },
+        {
+          text: 'Elimina',
+          style: 'destructive',
+          onPress: () => {
+            void (async () => {
+              try {
+                await deleteRoute(targetRoute.id);
+                await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+                router.back();
+              } catch (error) {
+                const message =
+                  error instanceof Error
+                    ? error.message
+                    : 'Impossibile eliminare il tracciato.';
+                Alert.alert('Errore eliminazione', message);
+              }
+            })();
+          },
+        },
+      ]
+    );
+  }, [route, router]);
+
+  const handleOpenMenu = useCallback(() => {
+    if (!route) {
+      return;
+    }
+    Alert.alert('Opzioni tracciato', route.name, [
+      {
+        text: 'Modifica',
+        onPress: handleEdit,
+      },
+      {
+        text: 'Esporta PNG',
+        onPress: () => {
+          void handleExportPng();
+        },
+      },
+      {
+        text: 'Condividi JSON',
+        onPress: () => {
+          void handleShareJson();
+        },
+      },
+      {
+        text: 'Elimina tracciato',
+        style: 'destructive',
+        onPress: handleConfirmDelete,
+      },
+      {
+        text: 'Annulla',
+        style: 'cancel',
+      },
+    ]);
+  }, [
+    handleConfirmDelete,
+    handleEdit,
+    handleExportPng,
+    handleShareJson,
+    route,
+  ]);
+
   return (
-    <SafeAreaView
-      edges={isFullscreen ? [] : ['top', 'bottom']}
+    <View
       style={[
         styles.container,
-        { backgroundColor: isFullscreen ? '#000000' : colors.background },
+        { backgroundColor: isFullscreen ? '#000000' : '#181B22' },
       ]}
     >
+      <StatusBar barStyle="light-content" />
+
       {!isFullscreen ? (
         <View
           style={[
-            styles.header,
-            { backgroundColor: colors.card, borderBottomColor: colors.border },
+            styles.topBar,
+            {
+              backgroundColor: gradeColor,
+              paddingTop: insets.top,
+            },
           ]}
         >
-          <Pressable
-            onPress={() => router.back()}
-            hitSlop={8}
-            style={styles.closeButton}
-          >
-            <Text style={[styles.closeButtonText, { color: colors.primary }]}>
-              Chiudi
-            </Text>
-          </Pressable>
-
-          {route ? (
-            <View style={styles.titleBlock}>
-              <View style={styles.titleRow}>
-                <Text
-                  numberOfLines={1}
-                  style={[styles.routeTitle, { color: colors.text }]}
-                >
-                  {route.name}
-                </Text>
-                <View
-                  style={[styles.gradeBadge, { backgroundColor: colors.primary }]}
-                >
-                  <Text style={styles.gradeBadgeText}>
-                    {formatRouteGrade(route.gradeFont, route.secondaryGradeFont)}
-                  </Text>
-                </View>
-              </View>
-              <Text
-                numberOfLines={1}
-                style={[styles.routeSubtitle, { color: colors.mutedText }]}
-              >
-                {ROUTE_TYPE_LABELS[route.type]} · {FOOT_RULE_LABELS[route.footRule]}
-                {route.setterName ? ` · ${route.setterName}` : ''}
-              </Text>
-            </View>
-          ) : (
-            <View style={styles.titleBlock} />
-          )}
-        </View>
-      ) : null}
-
-      {route && !isFullscreen ? (
-        <View
-          style={[
-            styles.actionBar,
-            { backgroundColor: colors.card, borderBottomColor: colors.border },
-          ]}
-        >
-          <Pressable
-            onPress={() => {
-              setDimmingEnabled((prev) => !prev);
-              void Haptics.selectionAsync();
-            }}
-            style={[
-              styles.actionChip,
-              {
-                backgroundColor: dimmingEnabled ? colors.primary : colors.surface,
-                borderColor: dimmingEnabled ? colors.primary : colors.border,
-              },
-            ]}
-          >
-            <Text
-              style={[
-                styles.actionChipText,
-                { color: dimmingEnabled ? '#FFFFFF' : colors.text },
+          <View style={styles.topBarInner}>
+            <Pressable
+              onPress={() => router.back()}
+              hitSlop={8}
+              accessibilityRole="button"
+              accessibilityLabel="Torna indietro"
+              style={({ pressed }) => [
+                styles.topBarButton,
+                pressed && styles.topBarButtonPressed,
               ]}
             >
-              Oscuramento
-            </Text>
-          </Pressable>
+              <ChevronLeftIcon size={24} color="#FFFFFF" />
+            </Pressable>
 
-          <Pressable
-            onPress={handleEdit}
-            style={[
-              styles.actionChip,
-              { backgroundColor: colors.surface, borderColor: colors.border },
-            ]}
-          >
-            <Text style={[styles.actionChipText, { color: colors.text }]}>
-              Modifica
+            <Text numberOfLines={1} style={styles.topBarTitle}>
+              {route?.name ?? ''}
             </Text>
-          </Pressable>
 
-          <Pressable
-            disabled={exporting}
-            onPress={() => {
-              void handleShareJson();
-            }}
-            style={[
-              styles.actionChip,
-              {
-                backgroundColor: colors.surface,
-                borderColor: colors.border,
-                opacity: exporting ? 0.5 : 1,
-              },
-            ]}
-          >
-            <Text style={[styles.actionChipText, { color: colors.text }]}>
-              Condividi JSON
-            </Text>
-          </Pressable>
-
-          <Pressable
-            disabled={exporting}
-            onPress={() => {
-              void handleExportPng();
-            }}
-            style={[
-              styles.actionChip,
-              {
-                backgroundColor: colors.surface,
-                borderColor: colors.border,
-                opacity: exporting ? 0.5 : 1,
-              },
-            ]}
-          >
-            <Text style={[styles.actionChipText, { color: colors.text }]}>
-              {exporting ? 'Esporto...' : 'Esporta PNG'}
-            </Text>
-          </Pressable>
+            <Pressable
+              disabled={!route}
+              onPress={handleOpenMenu}
+              hitSlop={8}
+              accessibilityRole="button"
+              accessibilityLabel="Opzioni tracciato"
+              style={({ pressed }) => [
+                styles.topBarButton,
+                !route && styles.topBarButtonDisabled,
+                pressed && route ? styles.topBarButtonPressed : null,
+              ]}
+            >
+              <MoreDotsIcon size={22} color="#FFFFFF" />
+            </Pressable>
+          </View>
         </View>
       ) : null}
 
       {loading ? (
         <View style={styles.centerState}>
-          <ActivityIndicator size="large" color={colors.primary} />
+          <ActivityIndicator size="large" color={colors.accentCta} />
         </View>
       ) : !route ? (
         <View style={styles.centerState}>
-          <Text style={[styles.emptyText, { color: colors.text }]}>
-            Tracciato non trovato.
-          </Text>
+          <Text style={styles.emptyText}>Tracciato non trovato.</Text>
           <Pressable
             onPress={() => router.back()}
-            style={[styles.backPill, { backgroundColor: colors.primary }]}
+            style={[styles.backPill, { backgroundColor: colors.accentCta }]}
           >
             <Text style={styles.backPillText}>Torna indietro</Text>
           </Pressable>
         </View>
       ) : !wall || !wall.imageUri ? (
         <View style={styles.centerState}>
-          <Text style={[styles.emptyText, { color: colors.text }]}>
+          <Text style={styles.emptyText}>
             Foto del muro mancante. Caricala in Muro & Backup per visualizzare il tracciato.
           </Text>
         </View>
@@ -653,22 +743,24 @@ export function RouteViewerScreen() {
               </>
             ) : null}
 
-            {isFullscreen && inspectedSteps.length > 0 ? (
+            {inspectedSteps.length > 0 ? (
               <View
                 style={[
-                  styles.fullscreenTooltip,
-                  { bottom: Math.max(16, insets.bottom + 12) },
+                  styles.holdTooltip,
+                  {
+                    bottom: isFullscreen ? Math.max(16, insets.bottom + 12) : 12,
+                  },
                 ]}
               >
-                <View style={styles.fullscreenTooltipBody}>
+                <View style={styles.holdTooltipBody}>
                   {inspectedSteps.map((step) => {
                     const limbTag = STEP_LIMB_TAGS[step.limb];
                     const matchSym = MATCH_RULE_SYMBOLS[step.matchRule];
                     return (
                       <Text
                         key={step.id}
-                        numberOfLines={1}
-                        style={styles.fullscreenTooltipText}
+                        numberOfLines={2}
+                        style={styles.holdTooltipText}
                       >
                         {step.role === 'finish' && step.topGrade
                           ? `${step.topGrade} · `
@@ -690,167 +782,37 @@ export function RouteViewerScreen() {
                     setSelectedStepOrder(null);
                   }}
                   hitSlop={10}
+                  accessibilityRole="button"
+                  accessibilityLabel="Chiudi dettaglio presa"
                 >
-                  <Text style={styles.fullscreenTooltipClose}>✕</Text>
+                  <Text style={styles.holdTooltipClose}>✕</Text>
                 </Pressable>
               </View>
             ) : null}
           </View>
 
           {!isFullscreen ? (
-            <View
-              style={[
-                styles.summaryBar,
-                { backgroundColor: colors.card, borderTopColor: colors.border },
-              ]}
-            >
-            {inspectedSteps.length > 0 ? (
-              <View style={styles.inspectedContainer}>
-                <View style={styles.inspectedHeader}>
-                  <Text style={[styles.inspectedTitle, { color: colors.text }]}>
-                    {inspectedSteps.length === 1
-                      ? inspectedSteps[0].stepOrder > 0
-                        ? `Dettaglio passaggio #${inspectedSteps[0].stepOrder}`
-                        : 'Dettaglio passaggio (senza numero)'
-                      : `${inspectedSteps.length} passaggi su questa presa`}
-                  </Text>
-                  <Pressable
-                    onPress={() => {
-                      setSelectedHoldId(null);
-                      setSelectedStepId(null);
-                      setSelectedStepOrder(null);
-                    }}
-                    hitSlop={8}
-                  >
-                    <Text style={[styles.clearSelection, { color: colors.primary }]}>
-                      Chiudi dettaglio
-                    </Text>
-                  </Pressable>
-                </View>
-
-                <ScrollView
-                  horizontal
-                  showsHorizontalScrollIndicator={false}
-                  contentContainerStyle={styles.inspectedCardsRow}
-                >
-                  {inspectedSteps.map((step) => {
-                    const roleColor = HOLD_ROLE_COLORS[step.role];
-                    const matchSymbol = MATCH_RULE_SYMBOLS[step.matchRule];
-                    return (
-                      <View
-                        key={step.id}
-                        style={[
-                          styles.inspectedCard,
-                          {
-                            backgroundColor: colors.surface,
-                            borderColor: colors.border,
-                          },
-                        ]}
-                      >
-                        <View style={styles.inspectedCardTop}>
-                          <View
-                            style={[
-                              styles.stepCircle,
-                              { backgroundColor: roleColor },
-                            ]}
-                          >
-                            <Text style={styles.stepCircleText}>
-                              {step.role === 'finish' && step.topGrade
-                                ? step.topGrade
-                                : step.stepOrder > 0
-                                  ? step.stepOrder
-                                  : '•'}
-                            </Text>
-                          </View>
-                          <Text style={[styles.inspectedRole, { color: colors.text }]}>
-                            {STEP_ROLE_LABELS[step.role]}
-                          </Text>
-                          {matchSymbol ? (
-                            <Text
-                              style={[
-                                styles.matchTag,
-                                { color: colors.primary },
-                              ]}
-                            >
-                              {matchSymbol} {MATCH_RULE_LABELS[step.matchRule]}
-                            </Text>
-                          ) : null}
-                        </View>
-
-                        <Text style={[styles.inspectedLimb, { color: colors.mutedText }]}>
-                          Arto: {STEP_LIMB_LABELS[step.limb]}
-                          {STEP_LIMB_TAGS[step.limb]
-                            ? ` (${STEP_LIMB_TAGS[step.limb]})`
-                            : ''}
-                        </Text>
-
-                        {step.note ? (
-                          <Text style={[styles.inspectedNote, { color: colors.text }]}>
-                            “{step.note}”
-                          </Text>
-                        ) : null}
-                      </View>
-                    );
-                  })}
-                </ScrollView>
-              </View>
-            ) : (
-              <View style={styles.defaultSummary}>
-                <View style={styles.defaultSummaryTop}>
-                  <Text style={[styles.summaryHint, { color: colors.mutedText }]}>
-                    {route.steps.length} passaggi · Tocca una presa per i dettagli
-                  </Text>
-                </View>
-
-                {route.notes ? (
-                  <Text
-                    numberOfLines={2}
-                    style={[styles.routeNotesText, { color: colors.text }]}
-                  >
-                    {route.notes}
-                  </Text>
-                ) : null}
-
-                <ScrollView
-                  horizontal
-                  showsHorizontalScrollIndicator={false}
-                  contentContainerStyle={styles.stepChipsRow}
-                >
-                  {route.steps.map((step) => {
-                    const roleColor = HOLD_ROLE_COLORS[step.role];
-                    const limbTag = STEP_LIMB_TAGS[step.limb];
-                    const matchSymbol = MATCH_RULE_SYMBOLS[step.matchRule];
-                    return (
-                      <Pressable
-                        key={step.id}
-                        onPress={() => handleSelectStepChip(step)}
-                        style={[
-                          styles.stepPill,
-                          {
-                            backgroundColor: colors.surface,
-                            borderColor: colors.border,
-                          },
-                        ]}
-                      >
-                        <View
-                          style={[styles.stepDot, { backgroundColor: roleColor }]}
-                        />
-                        <Text style={[styles.stepPillText, { color: colors.text }]}>
-                          {step.role === 'finish' && step.topGrade
-                            ? step.topGrade
-                            : step.stepOrder > 0
-                              ? `#${step.stepOrder}`
-                              : '•'}
-                          {limbTag ? ` ${limbTag}` : ''}
-                          {matchSymbol ? ` ${matchSymbol}` : ''}
-                        </Text>
-                      </Pressable>
-                    );
-                  })}
-                </ScrollView>
-              </View>
-            )}
-            </View>
+            <RouteViewerSheet
+              route={route}
+              gradeColor={gradeColor}
+              dimmingEnabled={dimmingEnabled}
+              exporting={exporting}
+              bottomInset={insets.bottom}
+              onToggleCompleted={() => {
+                void handleToggleCompleted();
+              }}
+              onToggleFavorite={() => {
+                void handleToggleFavorite();
+              }}
+              onToggleDimming={handleToggleDimming}
+              onEdit={handleEdit}
+              onExportPng={() => {
+                void handleExportPng();
+              }}
+              onShareJson={() => {
+                void handleShareJson();
+              }}
+            />
           ) : null}
 
           <View
@@ -869,7 +831,7 @@ export function RouteViewerScreen() {
           </View>
         </>
       )}
-    </SafeAreaView>
+    </View>
   );
 }
 
@@ -877,66 +839,33 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
   },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    borderBottomWidth: 1,
-    gap: 12,
+  topBar: {
+    width: '100%',
   },
-  closeButton: {
-    paddingVertical: 4,
-  },
-  closeButtonText: {
-    fontSize: 16,
-    fontWeight: '700',
-  },
-  titleBlock: {
-    flex: 1,
-    gap: 2,
-  },
-  titleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  routeTitle: {
-    flexShrink: 1,
-    fontSize: 17,
-    fontWeight: '800',
-  },
-  gradeBadge: {
+  topBarInner: {
+    height: 52,
     paddingHorizontal: 8,
-    paddingVertical: 2,
-    borderRadius: 6,
-  },
-  gradeBadgeText: {
-    color: '#FFFFFF',
-    fontSize: 12,
-    fontWeight: '800',
-  },
-  routeSubtitle: {
-    fontSize: 12,
-    fontWeight: '600',
-  },
-  actionBar: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderBottomWidth: 1,
-    gap: 8,
+    alignItems: 'center',
   },
-  actionChip: {
-    paddingHorizontal: 10,
-    paddingVertical: 7,
-    borderRadius: 9,
-    borderWidth: 1,
+  topBarButton: {
+    width: 44,
+    height: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  actionChipText: {
-    fontSize: 12,
-    fontWeight: '700',
+  topBarButtonPressed: {
+    opacity: 0.72,
+  },
+  topBarButtonDisabled: {
+    opacity: 0.4,
+  },
+  topBarTitle: {
+    flex: 1,
+    textAlign: 'center',
+    fontSize: 18,
+    fontWeight: '800',
+    color: '#FFFFFF',
   },
   canvasWrapper: {
     flex: 1,
@@ -996,10 +925,11 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '700',
   },
-  fullscreenTooltip: {
+  holdTooltip: {
     position: 'absolute',
     left: 14,
     right: 14,
+    zIndex: 25,
     backgroundColor: 'rgba(11, 15, 23, 0.88)',
     borderWidth: 1,
     borderColor: 'rgba(255, 255, 255, 0.2)',
@@ -1011,16 +941,16 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     gap: 10,
   },
-  fullscreenTooltipBody: {
+  holdTooltipBody: {
     flex: 1,
     gap: 3,
   },
-  fullscreenTooltipText: {
+  holdTooltipText: {
     color: '#FFFFFF',
     fontSize: 12,
     fontWeight: '600',
   },
-  fullscreenTooltipClose: {
+  holdTooltipClose: {
     color: '#CBD5E1',
     fontSize: 15,
     fontWeight: '700',
@@ -1033,6 +963,7 @@ const styles = StyleSheet.create({
     gap: 14,
   },
   emptyText: {
+    color: '#F1F5F9',
     fontSize: 15,
     fontWeight: '600',
     textAlign: 'center',
@@ -1046,111 +977,6 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontSize: 14,
     fontWeight: '700',
-  },
-  summaryBar: {
-    borderTopWidth: 1,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-  },
-  defaultSummary: {
-    gap: 8,
-  },
-  defaultSummaryTop: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  summaryHint: {
-    fontSize: 12,
-    fontWeight: '600',
-  },
-  routeNotesText: {
-    fontSize: 13,
-    lineHeight: 18,
-  },
-  stepChipsRow: {
-    flexDirection: 'row',
-    gap: 6,
-  },
-  stepPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 8,
-    borderWidth: 1,
-  },
-  stepDot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-  },
-  stepPillText: {
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  inspectedContainer: {
-    gap: 8,
-  },
-  inspectedHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  inspectedTitle: {
-    fontSize: 13,
-    fontWeight: '800',
-  },
-  clearSelection: {
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  inspectedCardsRow: {
-    flexDirection: 'row',
-    gap: 8,
-  },
-  inspectedCard: {
-    borderWidth: 1,
-    borderRadius: 10,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    minWidth: 190,
-    maxWidth: 260,
-    gap: 4,
-  },
-  inspectedCardTop: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  stepCircle: {
-    width: 22,
-    height: 22,
-    borderRadius: 11,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  stepCircleText: {
-    color: '#FFFFFF',
-    fontSize: 11,
-    fontWeight: '800',
-  },
-  inspectedRole: {
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  matchTag: {
-    fontSize: 11,
-    fontWeight: '800',
-  },
-  inspectedLimb: {
-    fontSize: 12,
-    fontWeight: '500',
-  },
-  inspectedNote: {
-    fontSize: 12,
-    fontStyle: 'italic',
   },
   offscreenPosterWrapper: {
     position: 'absolute',
