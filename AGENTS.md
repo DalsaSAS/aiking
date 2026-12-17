@@ -1,15 +1,16 @@
 # AGENTS.md
 
 ## Ambiente e Stack
-- **Runtime / Framework:** Expo Go (React Native + TypeScript), `expo-router`, `expo-sqlite` (offline-first).
+- **Runtime / Framework:** Expo SDK 58 (React Native + TypeScript, compatibile Expo Go e build standalone AltStore), `expo-router`, `expo-sqlite` (offline-first), `expo-updates` (OTA).
 - **UI / Canvas / Media:** `expo-image`, `react-native-svg`, `react-native-gesture-handler`, `react-native-reanimated`, `@shopify/flash-list`, `react-native-view-shot`, `expo-haptics`.
 - **Strumenti di sistema:** su questa macchina aggiungere al `PATH` di sessione `C:\Program Files\nodejs` e `C:\Program Files\Git\cmd`.
 
 ## Comandi
-- Setup iniziale progetto: `[DA CONFERMARE — bootstrap Expo da eseguire dopo approvazione piano]`
+- Installazione dipendenze: `npm install`
 - Avvio dev server (Expo Go): `npx expo start`
 - Type-check: `npx tsc --noEmit`
 - Test unitari: `npx jest`
+- Aggiornamento OTA (canale `production`): `npx --yes eas-cli@latest update --channel production --environment production --message "<msg>"`
 
 ## Vincoli operativi
 - Prima di modifiche al codice non banali, segui sempre la skill `to-spec` e attendi conferma.

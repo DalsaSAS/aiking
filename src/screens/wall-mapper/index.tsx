@@ -16,7 +16,7 @@ import {
 } from '@/components/wall-canvas';
 import {
   deleteHold,
-  getWall,
+  getWalls,
   listHolds,
   saveHold,
   updateHold,
@@ -36,6 +36,7 @@ export function WallMapperScreen() {
   const router = useRouter();
 
   const [wall, setWall] = useState<Wall | null>(null);
+  const [secondaryWall, setSecondaryWall] = useState<Wall | null>(null);
   const [holds, setHolds] = useState<Hold[]>([]);
   const [loading, setLoading] = useState(true);
   const [tool, setTool] = useState<CanvasTool>('circle');
@@ -51,10 +52,13 @@ export function WallMapperScreen() {
     let active = true;
     void (async () => {
       try {
-        const currentWall = await getWall();
-        const wallHolds = currentWall ? await listHolds(currentWall.id) : [];
+        const [{ primary, secondary }, wallHolds] = await Promise.all([
+          getWalls(),
+          listHolds(),
+        ]);
         if (active) {
-          setWall(currentWall);
+          setWall(primary);
+          setSecondaryWall(secondary);
           setHolds(wallHolds);
           const initialScale = computeWallHoldScale(wallHolds);
           const nextInitialRadius =
@@ -122,7 +126,7 @@ export function WallMapperScreen() {
   );
 
   const handleTapPoint = useCallback(
-    async (point: NormalizedPoint) => {
+    async (point: NormalizedPoint, targetWallId: number) => {
       if (!wall || saving) {
         return;
       }
@@ -139,7 +143,7 @@ export function WallMapperScreen() {
       setSaving(true);
       try {
         const created = await saveHold({
-          wallId: wall.id,
+          wallId: targetWallId,
           shapeType: 'circle',
           geometry: {
             type: 'circle',
@@ -180,14 +184,14 @@ export function WallMapperScreen() {
   );
 
   const handleCompleteLasso = useCallback(
-    async (points: NormalizedPoint[]) => {
+    async (points: NormalizedPoint[], targetWallId: number) => {
       if (!wall || saving || points.length < 3) {
         return;
       }
       setSaving(true);
       try {
         const created = await saveHold({
-          wallId: wall.id,
+          wallId: targetWallId,
           shapeType: 'polygon',
           geometry: {
             type: 'polygon',
@@ -327,16 +331,17 @@ export function WallMapperScreen() {
           <View style={styles.canvasWrapper}>
             <WallCanvas
               wall={wall}
+              secondaryWall={secondaryWall}
               holds={holds}
               mode="map_holds"
               tool={tool}
               selectedHoldId={selectedHoldId}
-              onTapPoint={(pt) => {
-                void handleTapPoint(pt);
+              onTapPoint={(pt, targetWallId) => {
+                void handleTapPoint(pt, targetWallId);
               }}
               onTapHold={handleTapHold}
-              onCompleteLasso={(pts) => {
-                void handleCompleteLasso(pts);
+              onCompleteLasso={(pts, targetWallId) => {
+                void handleCompleteLasso(pts, targetWallId);
               }}
             />
           </View>

@@ -4,17 +4,20 @@ import { Image, StyleSheet, Text, View } from 'react-native';
 import { FOOT_RULE_LABELS, ROUTE_TYPE_LABELS } from '@/constants';
 import { HOLD_ROLE_COLORS } from '@/theme';
 import type { Hold, RouteWithSteps, Wall } from '@/types/climbing';
+import { formatRouteGrade } from '@/utils/font-grades';
 
 import { HoldOverlay } from './hold-overlay';
 
 export interface ExportPosterProps {
   wall: Wall;
+  secondaryWall?: Wall | null;
   holds: Hold[];
   route: RouteWithSteps;
   dimmingEnabled?: boolean;
 }
 
 const POSTER_WIDTH = 720;
+const WALL_GAP_PX = 3;
 
 const LEGEND_ITEMS: ReadonlyArray<{
   key: string;
@@ -26,6 +29,7 @@ const LEGEND_ITEMS: ReadonlyArray<{
   { key: 'hand', label: 'Intermedia', color: HOLD_ROLE_COLORS.hand },
   { key: 'finish', label: 'Fine', color: HOLD_ROLE_COLORS.finish },
   { key: 'foot_only', label: 'Solo Piede', color: HOLD_ROLE_COLORS.foot_only },
+  { key: 'kneebar', label: 'Kneebar', color: HOLD_ROLE_COLORS.kneebar },
   { key: 'match', label: 'Accoppio', symbol: '=' },
   { key: 'no_match', label: 'No Accoppio', symbol: '≠' },
 ];
@@ -33,12 +37,21 @@ const LEGEND_ITEMS: ReadonlyArray<{
 export const ExportPoster = React.forwardRef<
   React.ComponentRef<typeof View>,
   ExportPosterProps
->(({ wall, holds, route, dimmingEnabled = true }, ref) => {
-    const aspectRatio =
+>(({ wall, secondaryWall = null, holds, route, dimmingEnabled = true }, ref) => {
+    const hasSecondary = Boolean(secondaryWall?.imageUri);
+    const aspect1 =
       wall.imageWidth > 0 && wall.imageHeight > 0
-        ? wall.imageHeight / wall.imageWidth
+        ? wall.imageWidth / wall.imageHeight
         : 4 / 3;
-    const imageHeight = Math.round(POSTER_WIDTH * aspectRatio);
+    const aspect2 =
+      hasSecondary && secondaryWall && secondaryWall.imageWidth > 0 && secondaryWall.imageHeight > 0
+        ? secondaryWall.imageWidth / secondaryWall.imageHeight
+        : 0;
+    const gap = hasSecondary ? WALL_GAP_PX : 0;
+    const totalAspect = aspect1 + aspect2;
+    const imageHeight = Math.round((POSTER_WIDTH - gap) / totalAspect);
+    const w1 = Math.round(imageHeight * aspect1);
+    const w2 = hasSecondary ? Math.max(1, POSTER_WIDTH - gap - w1) : 0;
 
     return (
       <View
@@ -54,13 +67,39 @@ export const ExportPoster = React.forwardRef<
         >
           <Image
             source={{ uri: wall.imageUri }}
-            style={styles.image}
-            resizeMode="contain"
+            style={{
+              position: 'absolute',
+              left: 0,
+              top: 0,
+              width: w1,
+              height: imageHeight,
+            }}
+            resizeMode="stretch"
             fadeDuration={0}
           />
+          {hasSecondary && secondaryWall && w2 > 0 ? (
+            <Image
+              source={{ uri: secondaryWall.imageUri }}
+              style={{
+                position: 'absolute',
+                left: w1 + gap,
+                top: 0,
+                width: w2,
+                height: imageHeight,
+              }}
+              resizeMode="stretch"
+              fadeDuration={0}
+            />
+          ) : null}
           <HoldOverlay
             width={POSTER_WIDTH}
             height={imageHeight}
+            primaryRect={{ x: 0, width: w1, height: imageHeight }}
+            secondaryRect={
+              hasSecondary && w2 > 0
+                ? { x: w1 + gap, width: w2, height: imageHeight }
+                : null
+            }
             holds={holds}
             steps={route.steps}
             mode="view"
@@ -77,10 +116,13 @@ export const ExportPoster = React.forwardRef<
               <Text style={styles.metaText}>
                 {ROUTE_TYPE_LABELS[route.type]} ·{' '}
                 {FOOT_RULE_LABELS[route.footRule]}
+                {route.setterName ? ` · Tracciatore: ${route.setterName}` : ''}
               </Text>
             </View>
             <View style={styles.gradePill}>
-              <Text style={styles.gradeText}>{route.gradeFont}</Text>
+              <Text style={styles.gradeText}>
+                {formatRouteGrade(route.gradeFont, route.secondaryGradeFont)}
+              </Text>
             </View>
           </View>
 

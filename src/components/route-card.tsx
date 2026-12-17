@@ -4,11 +4,15 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { FOOT_RULE_LABELS, ROUTE_TYPE_LABELS } from '@/constants';
 import { useThemeColors } from '@/theme';
-import type { Route } from '@/types/climbing';
+import type { FontGrade, Route } from '@/types/climbing';
+import { formatRouteGrade } from '@/utils/font-grades';
 
 export interface RouteCardProps {
   route: Route;
   stepCount?: number;
+  filterGrade?: FontGrade | null;
+  filterSetter?: string | null;
+  filterQuery?: string;
   onEdit: (id: string) => void;
   onShareJson: (id: string) => void;
   onDelete: (id: string) => void;
@@ -17,24 +21,39 @@ export interface RouteCardProps {
 export const RouteCard = React.memo(function RouteCard({
   route,
   stepCount,
+  filterGrade,
+  filterSetter,
+  filterQuery,
   onEdit,
   onShareJson,
   onDelete,
 }: RouteCardProps) {
   const colors = useThemeColors();
-  const href = `/route-viewer?id=${route.id}` as Href;
+  const queryParts: string[] = [`id=${encodeURIComponent(route.id)}`];
+  if (filterGrade) {
+    queryParts.push(`grade=${encodeURIComponent(filterGrade)}`);
+  }
+  if (filterSetter) {
+    queryParts.push(`setter=${encodeURIComponent(filterSetter)}`);
+  }
+  if (filterQuery && filterQuery.trim().length > 0) {
+    queryParts.push(`q=${encodeURIComponent(filterQuery.trim())}`);
+  }
+  const href = `/route-viewer?${queryParts.join('&')}` as Href;
 
   const stepLabel =
     stepCount != null
       ? `${stepCount} ${stepCount === 1 ? 'presa' : 'prese'}`
       : null;
 
+  const gradeLabel = formatRouteGrade(route.gradeFont, route.secondaryGradeFont);
+
   return (
     <Link href={href} asChild>
       <Link.Trigger>
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={`Apri ${route.name}, grado ${route.gradeFont}`}
+          accessibilityLabel={`Apri ${route.name}, grado ${gradeLabel}`}
           style={({ pressed }) => [
             styles.card,
             {
@@ -59,6 +78,7 @@ export const RouteCard = React.memo(function RouteCard({
                 {ROUTE_TYPE_LABELS[route.type]} ·{' '}
                 {FOOT_RULE_LABELS[route.footRule]}
                 {stepLabel ? ` · ${stepLabel}` : ''}
+                {route.setterName ? ` · ${route.setterName}` : ''}
               </Text>
             </View>
 
@@ -72,7 +92,7 @@ export const RouteCard = React.memo(function RouteCard({
               ]}
             >
               <Text style={[styles.gradeText, { color: colors.primary }]}>
-                {route.gradeFont}
+                {gradeLabel}
               </Text>
             </View>
           </View>

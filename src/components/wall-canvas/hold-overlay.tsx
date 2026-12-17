@@ -10,6 +10,7 @@ import {
   DIMMING_OVERLAY_OPACITY,
   MATCH_RULE_SYMBOLS,
   STEP_LIMB_TAGS,
+  WALL_SECONDARY_ID,
 } from '@/constants';
 import { HOLD_ROLE_COLORS } from '@/theme';
 import type {
@@ -36,9 +37,17 @@ const LASSO_STROKE_COLOR = '#38BDF8';
 
 export type HoldOverlayMode = 'view' | 'map_holds' | 'edit_route';
 
+export interface WallStageRect {
+  x: number;
+  width: number;
+  height: number;
+}
+
 export interface HoldOverlayProps {
   width: number;
   height: number;
+  primaryRect?: WallStageRect;
+  secondaryRect?: WallStageRect | null;
   holds: readonly Hold[];
   steps?: readonly RouteStep[];
   mode?: HoldOverlayMode;
@@ -68,9 +77,10 @@ function clamp(value: number, min: number, max: number): number {
 function toClosedFreehandPath(
   points: readonly NormalizedPoint[],
   width: number,
-  height: number
+  height: number,
+  offsetX = 0
 ): string {
-  const base = freehandPointsToSvgPath(points, width, height);
+  const base = freehandPointsToSvgPath(points, width, height, offsetX, 0);
   if (!base) {
     return '';
   }
@@ -91,10 +101,15 @@ function resolvePrimaryRole(
 }
 
 function buildBadgeLabel(holdSteps: readonly RouteStep[]): string {
-  const numberedOrders = holdSteps
-    .map((step) => step.stepOrder)
-    .filter((order) => order > 0);
-  const orderText = numberedOrders.join(' · ');
+  const tokens: string[] = [];
+  for (const step of holdSteps) {
+    if (step.role === 'finish' && step.topGrade) {
+      tokens.push(step.topGrade);
+    } else if (step.stepOrder > 0) {
+      tokens.push(String(step.stepOrder));
+    }
+  }
+  const orderText = tokens.join(' · ');
   const extras: string[] = [];
 
   for (const step of holdSteps) {
@@ -118,10 +133,11 @@ function buildBadgeLabel(holdSteps: readonly RouteStep[]): string {
 function getGeometryRect(
   geometry: HoldGeometry,
   width: number,
-  height: number
+  height: number,
+  offsetX = 0
 ): RectBox {
   const centroid = getGeometryCentroid(geometry);
-  const cx = centroid.x * width;
+  const cx = offsetX + centroid.x * width;
   const cy = centroid.y * height;
 
   if (geometry.type === 'circle') {
@@ -140,7 +156,7 @@ function getGeometryRect(
   let minY = Number.POSITIVE_INFINITY;
   let maxY = Number.NEGATIVE_INFINITY;
   for (const point of geometry.points) {
-    const px = point.x * width;
+    const px = offsetX + point.x * width;
     const py = point.y * height;
     if (px < minX) minX = px;
     if (px > maxX) maxX = px;
@@ -206,6 +222,8 @@ const AnimatedLassoLayer = React.memo(function AnimatedLassoLayer({
 export const HoldOverlay = React.memo(function HoldOverlay({
   width,
   height,
+  primaryRect: primaryRectProp,
+  secondaryRect = null,
   holds,
   steps = [],
   mode = 'view',
@@ -217,15 +235,23 @@ export const HoldOverlay = React.memo(function HoldOverlay({
   activeLassoPath,
 }: HoldOverlayProps) {
   const showAllHolds = mode === 'map_holds' || mode === 'edit_route';
+  const primaryRect = useMemo<WallStageRect>(
+    () => primaryRectProp ?? { x: 0, width, height },
+    [height, primaryRectProp, width]
+  );
   const badgeScale = useMemo(
-    () => (width > 0 ? clamp(width / 380, 0.8, 1.25) : 1),
-    [width]
+    () =>
+      primaryRect.width > 0
+        ? clamp(primaryRect.width / 380, 0.8, 1.25)
+        : 1,
+    [primaryRect.width]
   );
   const effectiveStrokeScale = useMemo(() => {
     const baseFactor = strokeScale ?? computeWallHoldScale(holds).strokeFactor;
-    const widthFactor = width > 0 ? clamp(width / 380, 0.75, 1.35) : 1;
+    const widthFactor =
+      primaryRect.width > 0 ? clamp(primaryRect.width / 380, 0.75, 1.35) : 1;
     return clamp(baseFactor * widthFactor, 0.38, 1.35);
-  }, [holds, strokeScale, width]);
+  }, [holds, primaryRect.width, strokeScale]);
 
   const holdMap = useMemo(() => {
     const map = new Map<string, Hold>();
@@ -256,21 +282,50 @@ export const HoldOverlay = React.memo(function HoldOverlay({
     for (const holdId of Object.keys(groupedSteps)) {
       const hold = holdMap.get(holdId);
       if (!hold) continue;
-      const hole = geometryToSvgPath(hold.geometry, width, height);
+      const rect =
+        hold.wallId === WALL_SECONDARY_ID && secondaryRect
+          ? secondaryRect
+          : primaryRect;
+      const hole = geometryToSvgPath(
+        hold.geometry,
+        rect.width,
+        rect.height,
+        rect.x,
+        0
+      );
       if (hole) segments.push(hole);
     }
 
     if (selectedHoldId && !groupedSteps[selectedHoldId]) {
       const selectedHold = holdMap.get(selectedHoldId);
       if (selectedHold) {
-        const hole = geometryToSvgPath(selectedHold.geometry, width, height);
+        const rect =
+          selectedHold.wallId === WALL_SECONDARY_ID && secondaryRect
+            ? secondaryRect
+            : primaryRect;
+        const hole = geometryToSvgPath(
+          selectedHold.geometry,
+          rect.width,
+          rect.height,
+          rect.x,
+          0
+        );
         if (hole) segments.push(hole);
       }
     }
 
     for (const step of freehandSteps) {
       if (step.freehandPath && step.freehandPath.length >= 3) {
-        const hole = toClosedFreehandPath(step.freehandPath, width, height);
+        const rect =
+          step.wallId === WALL_SECONDARY_ID && secondaryRect
+            ? secondaryRect
+            : primaryRect;
+        const hole = toClosedFreehandPath(
+          step.freehandPath,
+          rect.width,
+          rect.height,
+          rect.x
+        );
         if (hole) segments.push(hole);
       }
     }
@@ -282,6 +337,8 @@ export const HoldOverlay = React.memo(function HoldOverlay({
     groupedSteps,
     height,
     holdMap,
+    primaryRect,
+    secondaryRect,
     selectedHoldId,
     width,
   ]);
@@ -293,12 +350,27 @@ export const HoldOverlay = React.memo(function HoldOverlay({
 
     return holds
       .filter((hold) => !groupedSteps[hold.id] && hold.id !== selectedHoldId)
-      .map((hold) => ({
-        id: hold.id,
-        path: geometryToSvgPath(hold.geometry, width, height),
-      }))
+      .map((hold) => {
+        const rect =
+          hold.wallId === WALL_SECONDARY_ID && secondaryRect
+            ? secondaryRect
+            : primaryRect;
+        return {
+          id: hold.id,
+          path: geometryToSvgPath(hold.geometry, rect.width, rect.height, rect.x, 0),
+        };
+      })
       .filter((item) => item.path.length > 0);
-  }, [groupedSteps, height, holds, selectedHoldId, showAllHolds, width]);
+  }, [
+    groupedSteps,
+    height,
+    holds,
+    primaryRect,
+    secondaryRect,
+    selectedHoldId,
+    showAllHolds,
+    width,
+  ]);
 
   const activeHoldItems = useMemo(() => {
     if (width <= 0 || height <= 0) {
@@ -318,7 +390,17 @@ export const HoldOverlay = React.memo(function HoldOverlay({
       const hold = holdMap.get(holdId);
       if (!hold || holdSteps.length === 0) continue;
 
-      const path = geometryToSvgPath(hold.geometry, width, height);
+      const rect =
+        hold.wallId === WALL_SECONDARY_ID && secondaryRect
+          ? secondaryRect
+          : primaryRect;
+      const path = geometryToSvgPath(
+        hold.geometry,
+        rect.width,
+        rect.height,
+        rect.x,
+        0
+      );
       if (!path) continue;
 
       const role = resolvePrimaryRole(holdSteps, selectedStepOrder);
@@ -329,7 +411,12 @@ export const HoldOverlay = React.memo(function HoldOverlay({
           selectedStepOrder > 0 &&
           holdSteps.some((s) => s.stepOrder === selectedStepOrder));
 
-      const bounds = getGeometryRect(hold.geometry, width, height);
+      const bounds = getGeometryRect(
+        hold.geometry,
+        rect.width,
+        rect.height,
+        rect.x
+      );
       const label = buildBadgeLabel(holdSteps);
 
       items.push({ holdId, path, color, isSelected, bounds, label });
@@ -340,6 +427,8 @@ export const HoldOverlay = React.memo(function HoldOverlay({
     groupedSteps,
     height,
     holdMap,
+    primaryRect,
+    secondaryRect,
     selectedHoldId,
     selectedStepOrder,
     width,
@@ -353,7 +442,16 @@ export const HoldOverlay = React.memo(function HoldOverlay({
     return freehandSteps
       .map((step) => {
         const points = step.freehandPath!;
-        const path = toClosedFreehandPath(points, width, height);
+        const rect =
+          step.wallId === WALL_SECONDARY_ID && secondaryRect
+            ? secondaryRect
+            : primaryRect;
+        const path = toClosedFreehandPath(
+          points,
+          rect.width,
+          rect.height,
+          rect.x
+        );
         if (!path) return null;
 
         const color = HOLD_ROLE_COLORS[step.role];
@@ -363,8 +461,9 @@ export const HoldOverlay = React.memo(function HoldOverlay({
           step.stepOrder === selectedStepOrder;
         const bounds = getGeometryRect(
           { type: 'polygon', points },
-          width,
-          height
+          rect.width,
+          rect.height,
+          rect.x
         );
         const label = buildBadgeLabel([step]);
 
@@ -378,7 +477,14 @@ export const HoldOverlay = React.memo(function HoldOverlay({
         };
       })
       .filter((item): item is NonNullable<typeof item> => item !== null);
-  }, [freehandSteps, height, selectedStepOrder, width]);
+  }, [
+    freehandSteps,
+    height,
+    primaryRect,
+    secondaryRect,
+    selectedStepOrder,
+    width,
+  ]);
 
   const allBadges = useMemo<BadgeSpec[]>(() => {
     if (width <= 0 || height <= 0) {
@@ -464,8 +570,20 @@ export const HoldOverlay = React.memo(function HoldOverlay({
     }
     const hold = holdMap.get(selectedHoldId);
     if (!hold) return '';
-    return geometryToSvgPath(hold.geometry, width, height);
-  }, [groupedSteps, height, holdMap, selectedHoldId, width]);
+    const rect =
+      hold.wallId === WALL_SECONDARY_ID && secondaryRect
+        ? secondaryRect
+        : primaryRect;
+    return geometryToSvgPath(hold.geometry, rect.width, rect.height, rect.x, 0);
+  }, [
+    groupedSteps,
+    height,
+    holdMap,
+    primaryRect,
+    secondaryRect,
+    selectedHoldId,
+    width,
+  ]);
 
   const staticLassoSvgPath = useMemo(() => {
     if (!activeLassoPoints || activeLassoPoints.length === 0) {

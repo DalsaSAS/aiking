@@ -39,18 +39,45 @@ export function compareFontGrades(a: FontGrade, b: FontGrade): number {
   return indexA - indexB;
 }
 
+export function formatRouteGrade(
+  gradeFont: FontGrade,
+  secondaryGradeFont?: FontGrade
+): string {
+  if (secondaryGradeFont && secondaryGradeFont !== gradeFont) {
+    return `${gradeFont}-${secondaryGradeFont}`;
+  }
+  return gradeFont;
+}
+
 export function filterRoutesByGradeAndQuery<
-  T extends Pick<Route, 'name' | 'gradeFont'> & { notes?: string },
+  T extends Pick<Route, 'name' | 'gradeFont'> & {
+    secondaryGradeFont?: FontGrade;
+    notes?: string;
+    setterName?: string;
+  },
 >(
   routes: readonly T[],
   gradeFilter?: FontGrade | null,
-  searchQuery?: string
+  searchQuery?: string,
+  setterFilter?: string | null
 ): T[] {
   const normalizedQuery = searchQuery?.trim().toLowerCase() ?? '';
+  const normalizedSetter = setterFilter?.trim().toLowerCase() ?? '';
 
   return routes.filter((route) => {
-    if (gradeFilter && route.gradeFont !== gradeFilter) {
+    if (
+      gradeFilter &&
+      route.gradeFont !== gradeFilter &&
+      route.secondaryGradeFont !== gradeFilter
+    ) {
       return false;
+    }
+
+    if (normalizedSetter) {
+      const routeSetter = route.setterName?.trim().toLowerCase() ?? '';
+      if (routeSetter !== normalizedSetter) {
+        return false;
+      }
     }
 
     if (!normalizedQuery) {
@@ -61,7 +88,10 @@ export function filterRoutesByGradeAndQuery<
     const notesMatches = route.notes
       ? route.notes.toLowerCase().includes(normalizedQuery)
       : false;
+    const setterMatches = route.setterName
+      ? route.setterName.toLowerCase().includes(normalizedQuery)
+      : false;
 
-    return nameMatches || notesMatches;
+    return nameMatches || notesMatches || setterMatches;
   });
 }

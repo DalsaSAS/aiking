@@ -1,23 +1,26 @@
-# Aiking — Gestione Muro d'Arrampicata (Expo Go)
+# Aiking — Gestione Muro d'Arrampicata (Expo / iOS & Android)
 
-App mobile offline-first per gestire un muro d'arrampicata da allenamento in stile Stokt / Retro Flash, con sezioni separate per **Boulder** e **Giri**, mappatura prese una tantum, disegno libero, regole per singolo movimento (ordine, `DX/SX`, accoppio), gradi Fontainebleau, backup JSON ed esportazione immagine PNG.
+App mobile offline-first per gestire un muro d'arrampicata da allenamento in stile Stokt / Retro Flash, con sezioni **Boulder** e **Giri**, mappatura prese una tantum, disegno libero, numerazione facoltativa e regole per movimento (`DX/SX`, accoppio), gradi Fontainebleau, tracciatore con filtro combinato, modalità **Schermo intero** con swipe tra tracciati, backup JSON ed esportazione PNG.
 
 ## Prerequisiti
 - Node.js (`v26.15.0`) e Git installati
-- App **Expo Go** su smartphone (iOS / Android)
+- **Expo Go** su smartphone (iOS / Android) oppure build standalone iOS via **AltStore** (`.github/workflows/build-ios-ipa.yml` + `EAS Update`)
 
 ## Avvio e Comandi
-*(Bootstrap Expo da completare nella fase di implementazione)*
 
 ```powershell
+# Installa le dipendenze (dopo clone)
+npm install
+
 # Avvia il server di sviluppo per Expo Go
 npx expo start
 
-# Verifica tipi TypeScript
+# Verifica tipi TypeScript e test unitari
 npx tsc --noEmit
-
-# Esegui i test unitari
 npx jest
+
+# Pubblica aggiornamento OTA sull'app AltStore (canale production)
+npx --yes eas-cli@latest update --channel production --environment production --message "Aggiornamento"
 ```
 
 ## Architettura

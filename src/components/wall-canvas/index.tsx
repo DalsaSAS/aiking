@@ -12,6 +12,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 
+import { WALL_PRIMARY_ID, WALL_SECONDARY_ID } from '@/constants';
 import type { Hold, NormalizedPoint, RouteStep, Wall } from '@/types/climbing';
 import {
   computeWallHoldScale,
@@ -26,6 +27,7 @@ export type CanvasTool = 'navigate' | 'circle' | 'lasso' | 'tap_hold';
 
 export interface WallCanvasProps {
   wall: Wall;
+  secondaryWall?: Wall | null;
   holds: Hold[];
   steps?: RouteStep[];
   mode: CanvasMode;
@@ -33,13 +35,16 @@ export interface WallCanvasProps {
   dimmingEnabled?: boolean;
   selectedHoldId?: string | null;
   selectedStepOrder?: number | null;
-  onTapPoint?: (point: NormalizedPoint) => void;
+  onTapPoint?: (point: NormalizedPoint, wallId: number) => void;
   onTapHold?: (hold: Hold) => void;
-  onCompleteLasso?: (points: NormalizedPoint[]) => void;
+  onCompleteLasso?: (points: NormalizedPoint[], wallId: number) => void;
+  onSwipeNext?: () => void;
+  onSwipePrev?: () => void;
 }
 
 const MIN_SCALE = 1;
 const MAX_SCALE = 6;
+const WALL_GAP_PX = 3;
 
 function clampNumber(value: number, min: number, max: number): number {
   'worklet';
@@ -64,7 +69,7 @@ function clampTranslation(
   };
 }
 
-function toStageNormalizedPoint(
+function toStagePixelPoint(
   ex: number,
   ey: number,
   offsetX: number,
@@ -75,7 +80,7 @@ function toStageNormalizedPoint(
   ty: number,
   currentScale: number,
   clampOutside: boolean
-): NormalizedPoint | null {
+): { x: number; y: number } | null {
   'worklet';
   if (rw <= 0 || rh <= 0 || currentScale <= 0) {
     return null;
@@ -88,13 +93,14 @@ function toStageNormalizedPoint(
   }
 
   return {
-    x: clampNumber(lx / rw, 0, 1),
-    y: clampNumber(ly / rh, 0, 1),
+    x: clampNumber(lx, 0, rw),
+    y: clampNumber(ly, 0, rh),
   };
 }
 
 export function WallCanvas({
   wall,
+  secondaryWall = null,
   holds,
   steps = [],
   mode,
@@ -105,26 +111,63 @@ export function WallCanvas({
   onTapPoint,
   onTapHold,
   onCompleteLasso,
+  onSwipeNext,
+  onSwipePrev,
 }: WallCanvasProps) {
   const reducedMotion = useReducedMotion();
   const [containerSize, setContainerSize] = useState({ width: 0, height: 0 });
   const holdScale = useMemo(() => computeWallHoldScale(holds), [holds]);
+  const hasSecondary = Boolean(secondaryWall?.imageUri);
 
   const stageMetrics = useMemo(() => {
     const cw = containerSize.width;
     const ch = containerSize.height;
     if (cw <= 0 || ch <= 0) {
-      return { cw: 0, ch: 0, rw: 0, rh: 0, offsetX: 0, offsetY: 0 };
+      return {
+        cw: 0,
+        ch: 0,
+        rw: 0,
+        rh: 0,
+        offsetX: 0,
+        offsetY: 0,
+        w1: 0,
+        w2: 0,
+        gap: 0,
+      };
     }
 
-    const imageAspect =
+    const aspect1 =
       wall.imageWidth > 0 && wall.imageHeight > 0
         ? wall.imageWidth / wall.imageHeight
         : cw / ch;
-    const containerAspect = cw / ch;
 
-    const rw = imageAspect > containerAspect ? cw : ch * imageAspect;
-    const rh = imageAspect > containerAspect ? cw / imageAspect : ch;
+    if (!hasSecondary || !secondaryWall) {
+      const containerAspect = cw / ch;
+      const rw = aspect1 > containerAspect ? cw : ch * aspect1;
+      const rh = aspect1 > containerAspect ? cw / aspect1 : ch;
+      return {
+        cw,
+        ch,
+        rw,
+        rh,
+        offsetX: (cw - rw) / 2,
+        offsetY: (ch - rh) / 2,
+        w1: rw,
+        w2: 0,
+        gap: 0,
+      };
+    }
+
+    const aspect2 =
+      secondaryWall.imageWidth > 0 && secondaryWall.imageHeight > 0
+        ? secondaryWall.imageWidth / secondaryWall.imageHeight
+        : 0.25;
+    const totalAspect = aspect1 + aspect2;
+    const availW = Math.max(10, cw - WALL_GAP_PX);
+    const rh = Math.min(ch, availW / totalAspect);
+    const w1 = rh * aspect1;
+    const w2 = rh * aspect2;
+    const rw = w1 + WALL_GAP_PX + w2;
 
     return {
       cw,
@@ -133,8 +176,18 @@ export function WallCanvas({
       rh,
       offsetX: (cw - rw) / 2,
       offsetY: (ch - rh) / 2,
+      w1,
+      w2,
+      gap: WALL_GAP_PX,
     };
-  }, [containerSize.height, containerSize.width, wall.imageHeight, wall.imageWidth]);
+  }, [
+    containerSize.height,
+    containerSize.width,
+    hasSecondary,
+    secondaryWall,
+    wall.imageHeight,
+    wall.imageWidth,
+  ]);
 
   const scale = useSharedValue(1);
   const translateX = useSharedValue(0);
@@ -150,10 +203,14 @@ export function WallCanvas({
   const chSv = useSharedValue(0);
   const rwSv = useSharedValue(0);
   const rhSv = useSharedValue(0);
+  const w1Sv = useSharedValue(0);
+  const w2Sv = useSharedValue(0);
+  const gapSv = useSharedValue(0);
   const offsetXSv = useSharedValue(0);
   const offsetYSv = useSharedValue(0);
 
   const lassoPointsSv = useSharedValue<NormalizedPoint[]>([]);
+  const lassoWallIdSv = useSharedValue<number>(WALL_PRIMARY_ID);
   const activeLassoPathSv = useSharedValue<string>('M 0 0');
   const lassoMinStepSqSv = useSharedValue<number>(
     holdScale.lassoMinStep * holdScale.lassoMinStep
@@ -168,21 +225,30 @@ export function WallCanvas({
     chSv.set(stageMetrics.ch);
     rwSv.set(stageMetrics.rw);
     rhSv.set(stageMetrics.rh);
+    w1Sv.set(stageMetrics.w1);
+    w2Sv.set(stageMetrics.w2);
+    gapSv.set(stageMetrics.gap);
     offsetXSv.set(stageMetrics.offsetX);
     offsetYSv.set(stageMetrics.offsetY);
   }, [
     chSv,
     cwSv,
+    gapSv,
     offsetXSv,
     offsetYSv,
     rhSv,
     rwSv,
     stageMetrics.ch,
     stageMetrics.cw,
+    stageMetrics.gap,
     stageMetrics.offsetX,
     stageMetrics.offsetY,
     stageMetrics.rh,
     stageMetrics.rw,
+    stageMetrics.w1,
+    stageMetrics.w2,
+    w1Sv,
+    w2Sv,
   ]);
 
   const handleLayout = useCallback((event: LayoutChangeEvent) => {
@@ -193,7 +259,7 @@ export function WallCanvas({
   }, []);
 
   const handleTapOnJS = useCallback(
-    (point: NormalizedPoint) => {
+    (stagePt: { x: number; y: number }) => {
       if (
         tool !== 'circle' &&
         tool !== 'tap_hold' &&
@@ -203,7 +269,26 @@ export function WallCanvas({
         return;
       }
 
-      const hitHold = findHoldAtPoint(point, holds);
+      const { w1, w2, gap, rh } = stageMetrics;
+      if (w1 <= 0 || rh <= 0) {
+        return;
+      }
+
+      const secStart = w1 + gap;
+      const isSecondary = hasSecondary && w2 > 0 && stagePt.x >= w1 + gap * 0.5;
+      const targetWallId = isSecondary ? WALL_SECONDARY_ID : WALL_PRIMARY_ID;
+      const normPoint: NormalizedPoint = isSecondary
+        ? {
+            x: clampNumber((stagePt.x - secStart) / w2, 0, 1),
+            y: clampNumber(stagePt.y / rh, 0, 1),
+          }
+        : {
+            x: clampNumber(stagePt.x / w1, 0, 1),
+            y: clampNumber(stagePt.y / rh, 0, 1),
+          };
+
+      const wallHolds = holds.filter((h) => h.wallId === targetWallId);
+      const hitHold = findHoldAtPoint(normPoint, wallHolds);
       if (hitHold && onTapHold) {
         void Haptics.selectionAsync();
         onTapHold(hitHold);
@@ -212,14 +297,14 @@ export function WallCanvas({
 
       if (onTapPoint) {
         void Haptics.selectionAsync();
-        onTapPoint(point);
+        onTapPoint(normPoint, targetWallId);
       }
     },
-    [holds, mode, onTapHold, onTapPoint, tool]
+    [hasSecondary, holds, mode, onTapHold, onTapPoint, stageMetrics, tool]
   );
 
   const handleLassoOnJS = useCallback(
-    (rawPoints: NormalizedPoint[]) => {
+    (rawPoints: NormalizedPoint[], wallId: number) => {
       if (rawPoints.length < 3) {
         return;
       }
@@ -228,10 +313,22 @@ export function WallCanvas({
         return;
       }
       void Haptics.selectionAsync();
-      onCompleteLasso?.(simplified);
+      onCompleteLasso?.(simplified, wallId);
     },
     [holdScale.lassoEpsilon, onCompleteLasso]
   );
+
+  const handleSwipeNextOnJS = useCallback(() => {
+    if (!onSwipeNext) return;
+    void Haptics.selectionAsync();
+    onSwipeNext();
+  }, [onSwipeNext]);
+
+  const handleSwipePrevOnJS = useCallback(() => {
+    if (!onSwipePrev) return;
+    void Haptics.selectionAsync();
+    onSwipePrev();
+  }, [onSwipePrev]);
 
   const pinchGesture = useMemo(
     () =>
@@ -313,7 +410,7 @@ export function WallCanvas({
         if (isLasso) {
           const rw = rwSv.get();
           const rh = rhSv.get();
-          const pt = toStageNormalizedPoint(
+          const stagePt = toStagePixelPoint(
             e.x,
             e.y,
             offsetXSv.get(),
@@ -325,9 +422,26 @@ export function WallCanvas({
             scale.get(),
             true
           );
-          if (!pt) return;
-          lassoPointsSv.set([pt]);
-          activeLassoPathSv.set(`M ${pt.x * rw} ${pt.y * rh}`);
+          if (!stagePt) return;
+
+          const w1 = w1Sv.get();
+          const w2 = w2Sv.get();
+          const gap = gapSv.get();
+          const isSec = w2 > 0 && stagePt.x >= w1 + gap * 0.5;
+          const wallId = isSec ? WALL_SECONDARY_ID : WALL_PRIMARY_ID;
+          const panelX = isSec ? w1 + gap : 0;
+          const panelW = isSec ? w2 : w1;
+          if (panelW <= 0 || rh <= 0) return;
+
+          const normPt: NormalizedPoint = {
+            x: clampNumber((stagePt.x - panelX) / panelW, 0, 1),
+            y: clampNumber(stagePt.y / rh, 0, 1),
+          };
+          lassoWallIdSv.set(wallId);
+          lassoPointsSv.set([normPt]);
+          activeLassoPathSv.set(
+            `M ${panelX + normPt.x * panelW} ${normPt.y * rh}`
+          );
         } else {
           savedTranslateX.set(translateX.get());
           savedTranslateY.set(translateY.get());
@@ -337,7 +451,7 @@ export function WallCanvas({
         if (isLasso) {
           const rw = rwSv.get();
           const rh = rhSv.get();
-          const pt = toStageNormalizedPoint(
+          const stagePt = toStagePixelPoint(
             e.x,
             e.y,
             offsetXSv.get(),
@@ -349,7 +463,20 @@ export function WallCanvas({
             scale.get(),
             true
           );
-          if (!pt) return;
+          if (!stagePt) return;
+
+          const w1 = w1Sv.get();
+          const w2 = w2Sv.get();
+          const gap = gapSv.get();
+          const isSec = lassoWallIdSv.get() === WALL_SECONDARY_ID && w2 > 0;
+          const panelX = isSec ? w1 + gap : 0;
+          const panelW = isSec ? w2 : w1;
+          if (panelW <= 0 || rh <= 0) return;
+
+          const pt: NormalizedPoint = {
+            x: clampNumber((stagePt.x - panelX) / panelW, 0, 1),
+            y: clampNumber(stagePt.y / rh, 0, 1),
+          };
 
           const currentPoints = lassoPointsSv.get();
           const last = currentPoints[currentPoints.length - 1];
@@ -363,10 +490,12 @@ export function WallCanvas({
 
           lassoPointsSv.set([...currentPoints, pt]);
           const prevPath = activeLassoPathSv.get();
+          const drawX = panelX + pt.x * panelW;
+          const drawY = pt.y * rh;
           const cmd =
             prevPath && prevPath !== 'M 0 0'
-              ? `${prevPath} L ${pt.x * rw} ${pt.y * rh}`
-              : `M ${pt.x * rw} ${pt.y * rh}`;
+              ? `${prevPath} L ${drawX} ${drawY}`
+              : `M ${drawX} ${drawY}`;
           activeLassoPathSv.set(cmd);
         } else {
           const clamped = clampTranslation(
@@ -382,13 +511,32 @@ export function WallCanvas({
           translateY.set(clamped.y);
         }
       })
-      .onEnd(() => {
+      .onEnd((e) => {
         if (isLasso) {
           const captured = lassoPointsSv.get();
+          const targetWallId = lassoWallIdSv.get();
           lassoPointsSv.set([]);
           activeLassoPathSv.set('M 0 0');
           if (captured.length >= 3) {
-            scheduleOnRN(handleLassoOnJS, captured);
+            scheduleOnRN(handleLassoOnJS, captured, targetWallId);
+          }
+          return;
+        }
+
+        if (mode === 'view' && scale.get() <= 1.05) {
+          const dx = e.translationX;
+          const dy = e.translationY;
+          const vx = e.velocityX;
+          const isHorizontal = Math.abs(dx) > Math.abs(dy) * 1.35;
+          if (
+            isHorizontal &&
+            (Math.abs(dx) > 65 || (Math.abs(dx) > 28 && Math.abs(vx) > 450))
+          ) {
+            if (dx < 0) {
+              scheduleOnRN(handleSwipeNextOnJS);
+            } else {
+              scheduleOnRN(handleSwipePrevOnJS);
+            }
           }
         }
       })
@@ -402,9 +550,14 @@ export function WallCanvas({
     activeLassoPathSv,
     chSv,
     cwSv,
+    gapSv,
     handleLassoOnJS,
+    handleSwipeNextOnJS,
+    handleSwipePrevOnJS,
     lassoMinStepSqSv,
     lassoPointsSv,
+    lassoWallIdSv,
+    mode,
     offsetXSv,
     offsetYSv,
     rhSv,
@@ -415,6 +568,8 @@ export function WallCanvas({
     tool,
     translateX,
     translateY,
+    w1Sv,
+    w2Sv,
   ]);
 
   const doubleTapGesture = useMemo(
@@ -445,7 +600,7 @@ export function WallCanvas({
         .maxDistance(10)
         .onEnd((e, success) => {
           if (!success) return;
-          const pt = toStageNormalizedPoint(
+          const stagePt = toStagePixelPoint(
             e.x,
             e.y,
             offsetXSv.get(),
@@ -457,8 +612,8 @@ export function WallCanvas({
             scale.get(),
             false
           );
-          if (!pt) return;
-          scheduleOnRN(handleTapOnJS, pt);
+          if (!stagePt) return;
+          scheduleOnRN(handleTapOnJS, stagePt);
         }),
     [
       handleTapOnJS,
@@ -502,13 +657,47 @@ export function WallCanvas({
           >
             <Image
               source={{ uri: wall.imageUri }}
-              style={styles.image}
-              contentFit="contain"
+              style={{
+                position: 'absolute',
+                left: 0,
+                top: 0,
+                width: stageMetrics.w1,
+                height: stageMetrics.rh,
+              }}
+              contentFit="fill"
               transition={120}
             />
+            {hasSecondary && secondaryWall && stageMetrics.w2 > 0 ? (
+              <Image
+                source={{ uri: secondaryWall.imageUri }}
+                style={{
+                  position: 'absolute',
+                  left: stageMetrics.w1 + stageMetrics.gap,
+                  top: 0,
+                  width: stageMetrics.w2,
+                  height: stageMetrics.rh,
+                }}
+                contentFit="fill"
+                transition={120}
+              />
+            ) : null}
             <HoldOverlay
               width={stageMetrics.rw}
               height={stageMetrics.rh}
+              primaryRect={{
+                x: 0,
+                width: stageMetrics.w1,
+                height: stageMetrics.rh,
+              }}
+              secondaryRect={
+                hasSecondary && stageMetrics.w2 > 0
+                  ? {
+                      x: stageMetrics.w1 + stageMetrics.gap,
+                      width: stageMetrics.w2,
+                      height: stageMetrics.rh,
+                    }
+                  : null
+              }
               holds={holds}
               steps={steps}
               mode={mode}

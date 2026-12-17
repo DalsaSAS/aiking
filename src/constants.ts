@@ -8,7 +8,10 @@ import type {
 
 export const DATABASE_NAME = 'aiking.db';
 export const WALL_STORAGE_DIR = 'wall';
+export const WALL_PRIMARY_ID = 1;
+export const WALL_SECONDARY_ID = 2;
 export const DEFAULT_WALL_NAME = 'Muro principale';
+export const DEFAULT_SECONDARY_WALL_NAME = 'Muro secondario';
 
 export const DIMMING_OVERLAY_OPACITY = 0.42;
 
@@ -32,6 +35,7 @@ export const STEP_ROLE_LABELS: Record<StepRole, string> = {
   hand: 'Presa',
   finish: 'Top',
   foot_only: 'Solo piede',
+  kneebar: 'Kneebar',
 };
 
 export const STEP_LIMB_LABELS: Record<StepLimb, string> = {

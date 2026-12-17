@@ -50,6 +50,7 @@ describe('backup', () => {
           name: 'Blocco Test',
           gradeFont: '6C',
           footRule: 'obligated',
+          setterName: 'Lorenzo',
           notes: 'Tallone su h1',
           createdAt: '2026-12-14T09:30:00.000Z',
           steps: [
@@ -85,6 +86,7 @@ describe('backup', () => {
     expect(parsed.version).toBe(1);
     expect(parsed.wall?.name).toBe('Pannello Casa');
     expect(parsed.holds).toHaveLength(2);
+    expect(parsed.routes[0].setterName).toBe('Lorenzo');
     expect(parsed.routes[0].steps.map((s) => s.stepOrder)).toEqual([1, 2]);
   });
 
@@ -136,7 +138,8 @@ describe('backup', () => {
         id: 'r-giro',
         type: 'giro',
         name: 'Giro Lungo',
-        gradeFont: '7A+',
+        gradeFont: '7A',
+        secondaryGradeFont: '7B',
         footRule: 'free',
         createdAt: '2026-12-14T10:00:00.000Z',
         steps: [
@@ -149,7 +152,21 @@ describe('backup', () => {
               { x: 0.1, y: 0.8 },
               { x: 0.2, y: 0.7 },
             ],
-            role: 'start',
+            role: 'kneebar',
+            limb: 'any',
+            matchRule: 'free',
+          },
+          {
+            id: 's2',
+            routeId: 'r-giro',
+            stepOrder: 2,
+            holdId: null,
+            freehandPath: [
+              { x: 0.4, y: 0.2 },
+              { x: 0.5, y: 0.2 },
+            ],
+            role: 'finish',
+            topGrade: '7B',
             limb: 'any',
             matchRule: 'free',
           },
@@ -160,8 +177,11 @@ describe('backup', () => {
     const json = serializeSingleRoute(payload);
     const parsed = parseSingleRoute(json);
 
-    expect(parsed.route.gradeFont).toBe('7A+');
+    expect(parsed.route.gradeFont).toBe('7A');
+    expect(parsed.route.secondaryGradeFont).toBe('7B');
+    expect(parsed.route.steps[0].role).toBe('kneebar');
     expect(parsed.route.steps[0].freehandPath).toHaveLength(2);
+    expect(parsed.route.steps[1].topGrade).toBe('7B');
 
     expect(() =>
       parseSingleRoute(
@@ -180,6 +200,8 @@ describe('backup', () => {
 
     expect(parsed.wall).not.toBeNull();
     expect(parsed.wall?.imageBase64?.length).toBeGreaterThan(1000);
+    expect(parsed.secondaryWall).toBeDefined();
+    expect(parsed.secondaryWall?.imageBase64?.length).toBeGreaterThan(1000);
     expect(parsed.holds.length).toBe(561);
   });
 });

@@ -5,6 +5,7 @@ export const HOLD_ROLE_COLORS = {
   hand: '#38BDF8',
   finish: '#EF4444',
   foot_only: '#A855F7',
+  kneebar: '#F97316',
   halo: '#0B0F17',
   haloLight: '#FFFFFF',
 } as const;

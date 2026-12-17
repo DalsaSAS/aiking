@@ -1,6 +1,12 @@
 import { Directory, EncodingType, File, Paths } from 'expo-file-system';
 import type { SQLiteDatabase } from 'expo-sqlite';
-import { DEFAULT_WALL_NAME, WALL_STORAGE_DIR } from '@/constants';
+import {
+  DEFAULT_SECONDARY_WALL_NAME,
+  DEFAULT_WALL_NAME,
+  WALL_PRIMARY_ID,
+  WALL_SECONDARY_ID,
+  WALL_STORAGE_DIR,
+} from '@/constants';
 import type {
   FontGrade,
   FootRule,
@@ -48,7 +54,9 @@ interface RouteRow {
   type: RouteType;
   name: string;
   grade_font: FontGrade;
+  secondary_grade_font: FontGrade | null;
   foot_rule: FootRule;
+  setter_name: string | null;
   notes: string | null;
   created_at: string;
 }
@@ -56,10 +64,12 @@ interface RouteRow {
 interface RouteStepRow {
   id: string;
   route_id: string;
+  wall_id: number;
   step_order: number;
   hold_id: string | null;
   freehand_path_json: string | null;
   role: StepRole;
+  top_grade: FontGrade | null;
   limb: StepLimb;
   match_rule: MatchRule;
   note: string | null;
@@ -100,7 +110,11 @@ function mapRouteRow(row: RouteRow): Route {
     type: row.type,
     name: row.name,
     gradeFont: row.grade_font,
+    ...(row.secondary_grade_font !== null
+      ? { secondaryGradeFont: row.secondary_grade_font }
+      : {}),
     footRule: row.foot_rule,
+    ...(row.setter_name !== null ? { setterName: row.setter_name } : {}),
     ...(row.notes !== null ? { notes: row.notes } : {}),
     createdAt: row.created_at,
   };
@@ -110,12 +124,14 @@ function mapRouteStepRow(row: RouteStepRow): RouteStep {
   return {
     id: row.id,
     routeId: row.route_id,
+    wallId: row.wall_id ?? WALL_PRIMARY_ID,
     stepOrder: row.step_order,
     holdId: row.hold_id,
     freehandPath: row.freehand_path_json
       ? (JSON.parse(row.freehand_path_json) as NormalizedPoint[])
       : null,
     role: row.role,
+    ...(row.top_grade !== null ? { topGrade: row.top_grade } : {}),
     limb: row.limb,
     matchRule: row.match_rule,
     ...(row.note !== null ? { note: row.note } : {}),
@@ -161,16 +177,34 @@ export async function getWall(): Promise<Wall | null> {
   return row ? mapWallRow(row) : null;
 }
 
+export async function getWalls(): Promise<{
+  primary: Wall | null;
+  secondary: Wall | null;
+}> {
+  const db = await getDatabase();
+  const rows = await db.getAllAsync<WallRow>(
+    'SELECT id, name, image_uri, image_width, image_height, updated_at FROM wall ORDER BY id ASC'
+  );
+  const primaryRow = rows.find((r) => r.id === WALL_PRIMARY_ID) ?? rows[0] ?? null;
+  const secondaryRow =
+    rows.find((r) => r.id === WALL_SECONDARY_ID) ?? null;
+  return {
+    primary: primaryRow ? mapWallRow(primaryRow) : null,
+    secondary: secondaryRow ? mapWallRow(secondaryRow) : null,
+  };
+}
+
 export async function saveWallPhoto(
   sourceUri: string,
   width: number,
   height: number,
-  name?: string
+  name?: string,
+  wallId: number = WALL_PRIMARY_ID
 ): Promise<Wall> {
   const wallDir = getWallDirectory();
   const sourceFile = new File(sourceUri);
   const ext = normalizeImageExtension(sourceFile.extension);
-  const targetFile = new File(wallDir, `wall-${Date.now()}${ext}`);
+  const targetFile = new File(wallDir, `wall-${wallId}-${Date.now()}${ext}`);
 
   await sourceFile.copy(targetFile, { overwrite: true });
 
@@ -180,7 +214,8 @@ export async function saveWallPhoto(
   try {
     const savedWall = await withDbTransaction(async (db) => {
       const existing = await db.getFirstAsync<WallRow>(
-        'SELECT id, name, image_uri, image_width, image_height, updated_at FROM wall ORDER BY id ASC LIMIT 1'
+        'SELECT id, name, image_uri, image_width, image_height, updated_at FROM wall WHERE id = ?',
+        [wallId]
       );
 
       if (existing) {
@@ -200,13 +235,17 @@ export async function saveWallPhoto(
         };
       }
 
-      const nextName = name?.trim() ? name.trim() : DEFAULT_WALL_NAME;
-      const result = await db.runAsync(
-        'INSERT INTO wall (name, image_uri, image_width, image_height, updated_at) VALUES (?, ?, ?, ?, ?)',
-        [nextName, targetFile.uri, width, height, now]
+      const defaultName =
+        wallId === WALL_SECONDARY_ID
+          ? DEFAULT_SECONDARY_WALL_NAME
+          : DEFAULT_WALL_NAME;
+      const nextName = name?.trim() ? name.trim() : defaultName;
+      await db.runAsync(
+        'INSERT INTO wall (id, name, image_uri, image_width, image_height, updated_at) VALUES (?, ?, ?, ?, ?, ?)',
+        [wallId, nextName, targetFile.uri, width, height, now]
       );
       return {
-        id: result.lastInsertRowId,
+        id: wallId,
         name: nextName,
         imageUri: targetFile.uri,
         imageWidth: width,
@@ -223,6 +262,30 @@ export async function saveWallPhoto(
   } catch (error) {
     tryDeleteManagedPhoto(targetFile.uri, wallDir.uri);
     throw error;
+  }
+}
+
+export async function deleteSecondaryWall(): Promise<void> {
+  const wallDir = getWallDirectory();
+  let previousImageUri: string | null = null;
+
+  await withDbTransaction(async (db) => {
+    const existing = await db.getFirstAsync<WallRow>(
+      'SELECT id, name, image_uri, image_width, image_height, updated_at FROM wall WHERE id = ?',
+      [WALL_SECONDARY_ID]
+    );
+    if (!existing) {
+      return;
+    }
+    previousImageUri = existing.image_uri;
+    await db.runAsync('DELETE FROM route_steps WHERE wall_id = ?', [
+      WALL_SECONDARY_ID,
+    ]);
+    await db.runAsync('DELETE FROM wall WHERE id = ?', [WALL_SECONDARY_ID]);
+  });
+
+  if (previousImageUri) {
+    tryDeleteManagedPhoto(previousImageUri, wallDir.uri);
   }
 }
 
@@ -292,10 +355,22 @@ export async function deleteHold(id: string): Promise<void> {
   await db.runAsync('DELETE FROM holds WHERE id = ?', [id]);
 }
 
+export async function listSetters(type?: RouteType): Promise<string[]> {
+  const db = await getDatabase();
+  const whereSql = type ? 'WHERE type = ? AND setter_name IS NOT NULL AND TRIM(setter_name) != ""' : 'WHERE setter_name IS NOT NULL AND TRIM(setter_name) != ""';
+  const params = type ? [type] : [];
+  const rows = await db.getAllAsync<{ setter_name: string }>(
+    `SELECT DISTINCT TRIM(setter_name) AS setter_name FROM routes ${whereSql} ORDER BY LOWER(TRIM(setter_name)) ASC`,
+    params
+  );
+  return rows.map((row) => row.setter_name);
+}
+
 export async function listRoutes(
   type?: RouteType,
   gradeFilter?: FontGrade | null,
-  searchQuery?: string
+  searchQuery?: string,
+  setterFilter?: string | null
 ): Promise<Route[]> {
   const db = await getDatabase();
 
@@ -308,24 +383,29 @@ export async function listRoutes(
   }
 
   if (gradeFilter) {
-    clauses.push('grade_font = ?');
-    params.push(gradeFilter);
+    clauses.push('(grade_font = ? OR secondary_grade_font = ?)');
+    params.push(gradeFilter, gradeFilter);
+  }
+
+  if (setterFilter && setterFilter.trim().length > 0) {
+    clauses.push('LOWER(TRIM(setter_name)) = LOWER(TRIM(?))');
+    params.push(setterFilter);
   }
 
   const whereSql = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
   const rows = await db.getAllAsync<RouteRow>(
-    `SELECT id, type, name, grade_font, foot_rule, notes, created_at FROM routes ${whereSql} ORDER BY created_at DESC`,
+    `SELECT id, type, name, grade_font, secondary_grade_font, foot_rule, setter_name, notes, created_at FROM routes ${whereSql} ORDER BY created_at DESC`,
     params
   );
 
   const routes = rows.map(mapRouteRow);
-  return filterRoutesByGradeAndQuery(routes, gradeFilter, searchQuery);
+  return filterRoutesByGradeAndQuery(routes, gradeFilter, searchQuery, setterFilter);
 }
 
 export async function getRouteWithSteps(id: string): Promise<RouteWithSteps | null> {
   const db = await getDatabase();
   const routeRow = await db.getFirstAsync<RouteRow>(
-    'SELECT id, type, name, grade_font, foot_rule, notes, created_at FROM routes WHERE id = ?',
+    'SELECT id, type, name, grade_font, secondary_grade_font, foot_rule, setter_name, notes, created_at FROM routes WHERE id = ?',
     [id]
   );
 
@@ -334,7 +414,7 @@ export async function getRouteWithSteps(id: string): Promise<RouteWithSteps | nu
   }
 
   const stepRows = await db.getAllAsync<RouteStepRow>(
-    'SELECT id, route_id, step_order, hold_id, freehand_path_json, role, limb, match_rule, note FROM route_steps WHERE route_id = ? ORDER BY step_order ASC',
+    'SELECT id, route_id, wall_id, step_order, hold_id, freehand_path_json, role, top_grade, limb, match_rule, note FROM route_steps WHERE route_id = ? ORDER BY step_order ASC',
     [id]
   );
 
@@ -352,21 +432,27 @@ async function persistRouteWithSteps(
   const routeId = route.id ?? createId();
   const createdAt = route.createdAt ?? new Date().toISOString();
 
+  const trimmedSetter = route.setterName?.trim();
+
   await db.runAsync(
-    `INSERT INTO routes (id, type, name, grade_font, foot_rule, notes, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?)
+    `INSERT INTO routes (id, type, name, grade_font, secondary_grade_font, foot_rule, setter_name, notes, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(id) DO UPDATE SET
        type = excluded.type,
        name = excluded.name,
        grade_font = excluded.grade_font,
+       secondary_grade_font = excluded.secondary_grade_font,
        foot_rule = excluded.foot_rule,
+       setter_name = excluded.setter_name,
        notes = excluded.notes`,
     [
       routeId,
       route.type,
       route.name,
       route.gradeFont,
+      route.secondaryGradeFont ?? null,
       route.footRule,
+      trimmedSetter && trimmedSetter.length > 0 ? trimmedSetter : null,
       route.notes ?? null,
       createdAt,
     ]
@@ -379,10 +465,12 @@ async function persistRouteWithSteps(
     .map((step) => ({
       id: step.id ?? createId(),
       routeId,
+      wallId: step.wallId ?? WALL_PRIMARY_ID,
       stepOrder: step.stepOrder,
       holdId: step.holdId,
       freehandPath: step.freehandPath,
       role: step.role,
+      ...(step.topGrade !== undefined ? { topGrade: step.topGrade } : {}),
       limb: step.limb,
       matchRule: step.matchRule,
       ...(step.note !== undefined ? { note: step.note } : {}),
@@ -390,14 +478,16 @@ async function persistRouteWithSteps(
 
   for (const step of resolvedSteps) {
     await db.runAsync(
-      'INSERT INTO route_steps (id, route_id, step_order, hold_id, freehand_path_json, role, limb, match_rule, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      'INSERT INTO route_steps (id, route_id, wall_id, step_order, hold_id, freehand_path_json, role, top_grade, limb, match_rule, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
       [
         step.id,
         step.routeId,
+        step.wallId ?? WALL_PRIMARY_ID,
         step.stepOrder,
         step.holdId,
         step.freehandPath ? JSON.stringify(step.freehandPath) : null,
         step.role,
+        step.topGrade ?? null,
         step.limb,
         step.matchRule,
         step.note ?? null,
@@ -410,7 +500,13 @@ async function persistRouteWithSteps(
     type: route.type,
     name: route.name,
     gradeFont: route.gradeFont,
+    ...(route.secondaryGradeFont !== undefined
+      ? { secondaryGradeFont: route.secondaryGradeFont }
+      : {}),
     footRule: route.footRule,
+    ...(trimmedSetter && trimmedSetter.length > 0
+      ? { setterName: trimmedSetter }
+      : {}),
     ...(route.notes !== undefined ? { notes: route.notes } : {}),
     createdAt,
     steps: resolvedSteps,
@@ -429,15 +525,35 @@ export async function deleteRoute(id: string): Promise<void> {
   await db.runAsync('DELETE FROM routes WHERE id = ?', [id]);
 }
 
+async function readWallPhotoBase64(
+  uri?: string
+): Promise<{ imageBase64?: string; imageExtension?: string }> {
+  if (!uri) {
+    return {};
+  }
+  try {
+    const photoFile = new File(uri);
+    if (photoFile.exists) {
+      return {
+        imageBase64: await photoFile.base64(),
+        imageExtension: normalizeImageExtension(photoFile.extension),
+      };
+    }
+  } catch {
+    // Omit image bytes if local file is missing or unreadable
+  }
+  return {};
+}
+
 export async function exportFullBackupJson(): Promise<string> {
   const db = await getDatabase();
-  const wall = await getWall();
+  const { primary: wall, secondary: secondaryWall } = await getWalls();
   const holds = await listHolds();
   const routeRows = await db.getAllAsync<RouteRow>(
-    'SELECT id, type, name, grade_font, foot_rule, notes, created_at FROM routes ORDER BY created_at DESC'
+    'SELECT id, type, name, grade_font, secondary_grade_font, foot_rule, setter_name, notes, created_at FROM routes ORDER BY created_at DESC'
   );
   const stepRows = await db.getAllAsync<RouteStepRow>(
-    'SELECT id, route_id, step_order, hold_id, freehand_path_json, role, limb, match_rule, note FROM route_steps ORDER BY route_id ASC, step_order ASC'
+    'SELECT id, route_id, wall_id, step_order, hold_id, freehand_path_json, role, top_grade, limb, match_rule, note FROM route_steps ORDER BY route_id ASC, step_order ASC'
   );
 
   const stepsByRoute = new Map<string, RouteStep[]>();
@@ -459,19 +575,10 @@ export async function exportFullBackupJson(): Promise<string> {
     };
   });
 
-  let imageBase64: string | undefined;
-  let imageExtension: string | undefined;
-  if (wall?.imageUri) {
-    try {
-      const photoFile = new File(wall.imageUri);
-      if (photoFile.exists) {
-        imageBase64 = await photoFile.base64();
-        imageExtension = normalizeImageExtension(photoFile.extension);
-      }
-    } catch {
-      // Omit image bytes if local file is missing or unreadable
-    }
-  }
+  const [primaryImg, secondaryImg] = await Promise.all([
+    readWallPhotoBase64(wall?.imageUri),
+    readWallPhotoBase64(secondaryWall?.imageUri),
+  ]);
 
   const payload: WallBackupPayload = {
     version: 1,
@@ -483,10 +590,31 @@ export async function exportFullBackupJson(): Promise<string> {
           imageWidth: wall.imageWidth,
           imageHeight: wall.imageHeight,
           updatedAt: wall.updatedAt,
-          ...(imageBase64 !== undefined ? { imageBase64 } : {}),
-          ...(imageExtension !== undefined ? { imageExtension } : {}),
+          ...(primaryImg.imageBase64 !== undefined
+            ? { imageBase64: primaryImg.imageBase64 }
+            : {}),
+          ...(primaryImg.imageExtension !== undefined
+            ? { imageExtension: primaryImg.imageExtension }
+            : {}),
         }
       : null,
+    ...(secondaryWall
+      ? {
+          secondaryWall: {
+            id: secondaryWall.id,
+            name: secondaryWall.name,
+            imageWidth: secondaryWall.imageWidth,
+            imageHeight: secondaryWall.imageHeight,
+            updatedAt: secondaryWall.updatedAt,
+            ...(secondaryImg.imageBase64 !== undefined
+              ? { imageBase64: secondaryImg.imageBase64 }
+              : {}),
+            ...(secondaryImg.imageExtension !== undefined
+              ? { imageExtension: secondaryImg.imageExtension }
+              : {}),
+          },
+        }
+      : {}),
     holds,
     routes,
   };
@@ -501,7 +629,7 @@ export async function importFullBackupJson(jsonString: string): Promise<Wall | n
   let newPhotoUri = '';
   if (payload.wall?.imageBase64) {
     const ext = normalizeImageExtension(payload.wall.imageExtension);
-    const targetFile = new File(wallDir, `wall-${Date.now()}${ext}`);
+    const targetFile = new File(wallDir, `wall-1-${Date.now()}${ext}`);
     targetFile.create({ intermediates: true, overwrite: true });
     await targetFile.write(payload.wall.imageBase64, {
       encoding: EncodingType.Base64,
@@ -509,14 +637,29 @@ export async function importFullBackupJson(jsonString: string): Promise<Wall | n
     newPhotoUri = targetFile.uri;
   }
 
-  let previousPhotoUri: string | null = null;
+  let newSecondaryPhotoUri = '';
+  if (payload.secondaryWall?.imageBase64) {
+    const ext = normalizeImageExtension(payload.secondaryWall.imageExtension);
+    const targetFile = new File(wallDir, `wall-2-${Date.now()}${ext}`);
+    targetFile.create({ intermediates: true, overwrite: true });
+    await targetFile.write(payload.secondaryWall.imageBase64, {
+      encoding: EncodingType.Base64,
+    });
+    newSecondaryPhotoUri = targetFile.uri;
+  }
+
+  const previousPhotoUris: string[] = [];
 
   try {
     const restoredWall = await withDbTransaction(async (db) => {
-      const existingWall = await db.getFirstAsync<WallRow>(
-        'SELECT id, name, image_uri, image_width, image_height, updated_at FROM wall ORDER BY id ASC LIMIT 1'
+      const existingWalls = await db.getAllAsync<WallRow>(
+        'SELECT id, name, image_uri, image_width, image_height, updated_at FROM wall'
       );
-      previousPhotoUri = existingWall?.image_uri ?? null;
+      for (const ew of existingWalls) {
+        if (ew.image_uri) {
+          previousPhotoUris.push(ew.image_uri);
+        }
+      }
 
       await db.runAsync('DELETE FROM route_steps');
       await db.runAsync('DELETE FROM routes');
@@ -525,33 +668,18 @@ export async function importFullBackupJson(jsonString: string): Promise<Wall | n
 
       let wallResult: Wall | null = null;
       if (payload.wall) {
-        let wallId: number;
-        if (payload.wall.id !== undefined) {
-          await db.runAsync(
-            'INSERT INTO wall (id, name, image_uri, image_width, image_height, updated_at) VALUES (?, ?, ?, ?, ?, ?)',
-            [
-              payload.wall.id,
-              payload.wall.name,
-              newPhotoUri,
-              payload.wall.imageWidth,
-              payload.wall.imageHeight,
-              payload.wall.updatedAt,
-            ]
-          );
-          wallId = payload.wall.id;
-        } else {
-          const insertResult = await db.runAsync(
-            'INSERT INTO wall (name, image_uri, image_width, image_height, updated_at) VALUES (?, ?, ?, ?, ?)',
-            [
-              payload.wall.name,
-              newPhotoUri,
-              payload.wall.imageWidth,
-              payload.wall.imageHeight,
-              payload.wall.updatedAt,
-            ]
-          );
-          wallId = insertResult.lastInsertRowId;
-        }
+        const wallId = payload.wall.id ?? WALL_PRIMARY_ID;
+        await db.runAsync(
+          'INSERT INTO wall (id, name, image_uri, image_width, image_height, updated_at) VALUES (?, ?, ?, ?, ?, ?)',
+          [
+            wallId,
+            payload.wall.name,
+            newPhotoUri,
+            payload.wall.imageWidth,
+            payload.wall.imageHeight,
+            payload.wall.updatedAt,
+          ]
+        );
 
         wallResult = {
           id: wallId,
@@ -563,21 +691,39 @@ export async function importFullBackupJson(jsonString: string): Promise<Wall | n
         };
       }
 
+      let secondaryWallId: number | null = null;
+      if (payload.secondaryWall) {
+        secondaryWallId = payload.secondaryWall.id ?? WALL_SECONDARY_ID;
+        await db.runAsync(
+          'INSERT INTO wall (id, name, image_uri, image_width, image_height, updated_at) VALUES (?, ?, ?, ?, ?, ?)',
+          [
+            secondaryWallId,
+            payload.secondaryWall.name,
+            newSecondaryPhotoUri,
+            payload.secondaryWall.imageWidth,
+            payload.secondaryWall.imageHeight,
+            payload.secondaryWall.updatedAt,
+          ]
+        );
+      }
+
       const insertedHoldIds = new Set<string>();
-      if (wallResult) {
-        for (const hold of payload.holds) {
-          await db.runAsync(
-            'INSERT INTO holds (id, wall_id, shape_type, geometry_json, label) VALUES (?, ?, ?, ?, ?)',
-            [
-              hold.id,
-              wallResult.id,
-              hold.shapeType,
-              JSON.stringify(hold.geometry),
-              hold.label ?? null,
-            ]
-          );
-          insertedHoldIds.add(hold.id);
-        }
+      for (const hold of payload.holds) {
+        const resolvedWallId =
+          hold.wallId === WALL_SECONDARY_ID && secondaryWallId !== null
+            ? secondaryWallId
+            : (wallResult?.id ?? WALL_PRIMARY_ID);
+        await db.runAsync(
+          'INSERT INTO holds (id, wall_id, shape_type, geometry_json, label) VALUES (?, ?, ?, ?, ?)',
+          [
+            hold.id,
+            resolvedWallId,
+            hold.shapeType,
+            JSON.stringify(hold.geometry),
+            hold.label ?? null,
+          ]
+        );
+        insertedHoldIds.add(hold.id);
       }
 
       for (const route of payload.routes) {
@@ -591,14 +737,19 @@ export async function importFullBackupJson(jsonString: string): Promise<Wall | n
       return wallResult;
     });
 
-    if (previousPhotoUri && previousPhotoUri !== newPhotoUri) {
-      tryDeleteManagedPhoto(previousPhotoUri, wallDir.uri);
+    for (const oldUri of previousPhotoUris) {
+      if (oldUri !== newPhotoUri && oldUri !== newSecondaryPhotoUri) {
+        tryDeleteManagedPhoto(oldUri, wallDir.uri);
+      }
     }
 
     return restoredWall;
   } catch (error) {
     if (newPhotoUri) {
       tryDeleteManagedPhoto(newPhotoUri, wallDir.uri);
+    }
+    if (newSecondaryPhotoUri) {
+      tryDeleteManagedPhoto(newSecondaryPhotoUri, wallDir.uri);
     }
     throw error;
   }

@@ -251,7 +251,9 @@ export function groupStepsByHoldId(
 export function geometryToSvgPath(
   geometry: HoldGeometry,
   width: number,
-  height: number
+  height: number,
+  offsetX = 0,
+  offsetY = 0
 ): string {
   if (width <= 0 || height <= 0) {
     return '';
@@ -261,8 +263,8 @@ export function geometryToSvgPath(
     if (geometry.r <= 0) {
       return '';
     }
-    const cx = geometry.cx * width;
-    const cy = geometry.cy * height;
+    const cx = offsetX + geometry.cx * width;
+    const cy = offsetY + geometry.cy * height;
     const rx = geometry.r * width;
     const ry = geometry.r * height;
     const startX = cx - rx;
@@ -277,7 +279,7 @@ export function geometryToSvgPath(
 
   const commands = points.map((point, index) => {
     const { x, y } = denormalizePoint(point, width, height);
-    return `${index === 0 ? 'M' : 'L'} ${x} ${y}`;
+    return `${index === 0 ? 'M' : 'L'} ${offsetX + x} ${offsetY + y}`;
   });
 
   return `${commands.join(' ')} Z`;
@@ -286,7 +288,9 @@ export function geometryToSvgPath(
 export function freehandPointsToSvgPath(
   points: readonly NormalizedPoint[],
   width: number,
-  height: number
+  height: number,
+  offsetX = 0,
+  offsetY = 0
 ): string {
   if (points.length === 0 || width <= 0 || height <= 0) {
     return '';
@@ -294,13 +298,15 @@ export function freehandPointsToSvgPath(
 
   if (points.length === 1) {
     const { x, y } = denormalizePoint(points[0], width, height);
-    return `M ${x} ${y} L ${x} ${y}`;
+    const px = offsetX + x;
+    const py = offsetY + y;
+    return `M ${px} ${py} L ${px} ${py}`;
   }
 
   return points
     .map((point, index) => {
       const { x, y } = denormalizePoint(point, width, height);
-      return `${index === 0 ? 'M' : 'L'} ${x} ${y}`;
+      return `${index === 0 ? 'M' : 'L'} ${offsetX + x} ${offsetY + y}`;
     })
     .join(' ');
 }

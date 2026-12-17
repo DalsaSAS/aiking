@@ -26,7 +26,7 @@ export type RouteType = 'boulder' | 'giro';
 
 export type FootRule = 'obligated' | 'free' | 'marked_only';
 
-export type StepRole = 'start' | 'hand' | 'finish' | 'foot_only';
+export type StepRole = 'start' | 'hand' | 'finish' | 'foot_only' | 'kneebar';
 
 export type StepLimb = 'any' | 'hand_dx' | 'hand_sx' | 'foot_dx' | 'foot_sx';
 
@@ -71,10 +71,12 @@ export interface Wall {
 export interface RouteStep {
   id: string;
   routeId: string;
+  wallId?: number;
   stepOrder: number;
   holdId: string | null;
   freehandPath: NormalizedPoint[] | null;
   role: StepRole;
+  topGrade?: FontGrade;
   limb: StepLimb;
   matchRule: MatchRule;
   note?: string;
@@ -85,7 +87,9 @@ export interface Route {
   type: RouteType;
   name: string;
   gradeFont: FontGrade;
+  secondaryGradeFont?: FontGrade;
   footRule: FootRule;
+  setterName?: string;
   notes?: string;
   createdAt: string;
 }
@@ -108,6 +112,7 @@ export interface WallBackupPayload {
   version: 1;
   exportedAt?: string;
   wall: WallBackupWall | null;
+  secondaryWall?: WallBackupWall | null;
   holds: Hold[];
   routes: RouteWithSteps[];
 }

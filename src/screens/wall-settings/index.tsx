@@ -14,9 +14,11 @@ import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
 import * as ImagePicker from 'expo-image-picker';
 import { useFocusEffect, useRouter } from 'expo-router';
+import { WALL_PRIMARY_ID, WALL_SECONDARY_ID } from '@/constants';
 import {
+  deleteSecondaryWall,
   exportFullBackupJson,
-  getWall,
+  getWalls,
   importFullBackupJson,
   listHolds,
   listRoutes,
@@ -31,6 +33,7 @@ export function WallSettingsScreen() {
   const router = useRouter();
 
   const [wall, setWall] = useState<Wall | null>(null);
+  const [secondaryWall, setSecondaryWall] = useState<Wall | null>(null);
   const [holdCount, setHoldCount] = useState(0);
   const [boulderCount, setBoulderCount] = useState(0);
   const [giroCount, setGiroCount] = useState(0);
@@ -39,13 +42,14 @@ export function WallSettingsScreen() {
 
   const loadStats = useCallback(async () => {
     try {
-      const currentWall = await getWall();
-      const [holds, boulders, giri] = await Promise.all([
-        currentWall ? listHolds(currentWall.id) : Promise.resolve([]),
+      const [{ primary, secondary }, holds, boulders, giri] = await Promise.all([
+        getWalls(),
+        listHolds(),
         listRoutes('boulder'),
         listRoutes('giro'),
       ]);
-      setWall(currentWall);
+      setWall(primary);
+      setSecondaryWall(secondary);
       setHoldCount(holds.length);
       setBoulderCount(boulders.length);
       setGiroCount(giri.length);
@@ -63,13 +67,26 @@ export function WallSettingsScreen() {
   );
 
   const savePickedAsset = useCallback(
-    async (asset: ImagePicker.ImagePickerAsset) => {
+    async (
+      asset: ImagePicker.ImagePickerAsset,
+      targetWallId: number = WALL_PRIMARY_ID
+    ) => {
       setBusyLabel('Salvataggio foto muro...');
       try {
         const width = Math.max(1, Math.round(asset.width || 1));
         const height = Math.max(1, Math.round(asset.height || 1));
-        const saved = await saveWallPhoto(asset.uri, width, height);
-        setWall(saved);
+        const saved = await saveWallPhoto(
+          asset.uri,
+          width,
+          height,
+          undefined,
+          targetWallId
+        );
+        if (targetWallId === WALL_SECONDARY_ID) {
+          setSecondaryWall(saved);
+        } else {
+          setWall(saved);
+        }
         await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
         await loadStats();
       } catch (error) {
@@ -83,65 +100,110 @@ export function WallSettingsScreen() {
     [loadStats]
   );
 
-  const pickFromGallery = useCallback(async () => {
-    const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (!permission.granted) {
-      Alert.alert(
-        'Permesso richiesto',
-        'Consenti l’accesso alla galleria per caricare la foto del muro.'
-      );
-      return;
-    }
+  const pickFromGallery = useCallback(
+    async (targetWallId: number = WALL_PRIMARY_ID) => {
+      const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!permission.granted) {
+        Alert.alert(
+          'Permesso richiesto',
+          'Consenti l’accesso alla galleria per caricare la foto del muro.'
+        );
+        return;
+      }
 
-    const result = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ['images'],
-      allowsEditing: false,
-      quality: 0.92,
-    });
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'],
+        allowsEditing: false,
+        quality: 0.92,
+      });
 
-    if (!result.canceled && result.assets.length > 0) {
-      await savePickedAsset(result.assets[0]);
-    }
-  }, [savePickedAsset]);
+      if (!result.canceled && result.assets.length > 0) {
+        await savePickedAsset(result.assets[0], targetWallId);
+      }
+    },
+    [savePickedAsset]
+  );
 
-  const pickFromCamera = useCallback(async () => {
-    const permission = await ImagePicker.requestCameraPermissionsAsync();
-    if (!permission.granted) {
-      Alert.alert(
-        'Permesso richiesto',
-        'Consenti l’accesso alla fotocamera per scattare la foto del muro.'
-      );
-      return;
-    }
+  const pickFromCamera = useCallback(
+    async (targetWallId: number = WALL_PRIMARY_ID) => {
+      const permission = await ImagePicker.requestCameraPermissionsAsync();
+      if (!permission.granted) {
+        Alert.alert(
+          'Permesso richiesto',
+          'Consenti l’accesso alla fotocamera per scattare la foto del muro.'
+        );
+        return;
+      }
 
-    const result = await ImagePicker.launchCameraAsync({
-      mediaTypes: ['images'],
-      allowsEditing: false,
-      quality: 0.92,
-    });
+      const result = await ImagePicker.launchCameraAsync({
+        mediaTypes: ['images'],
+        allowsEditing: false,
+        quality: 0.92,
+      });
 
-    if (!result.canceled && result.assets.length > 0) {
-      await savePickedAsset(result.assets[0]);
-    }
-  }, [savePickedAsset]);
+      if (!result.canceled && result.assets.length > 0) {
+        await savePickedAsset(result.assets[0], targetWallId);
+      }
+    },
+    [savePickedAsset]
+  );
 
-  const handleChangeWallPhoto = useCallback(() => {
-    Alert.alert('Foto del Muro', 'Scegli come caricare la foto del tuo muro:', [
-      { text: 'Annulla', style: 'cancel' },
-      {
-        text: 'Galleria',
-        onPress: () => {
-          void pickFromGallery();
+  const handleChangeWallPhoto = useCallback(
+    (targetWallId: number = WALL_PRIMARY_ID) => {
+      const title =
+        targetWallId === WALL_SECONDARY_ID
+          ? 'Foto Muro Secondario (a destra)'
+          : 'Foto del Muro';
+      Alert.alert(title, 'Scegli come caricare la foto:', [
+        { text: 'Annulla', style: 'cancel' },
+        {
+          text: 'Galleria',
+          onPress: () => {
+            void pickFromGallery(targetWallId);
+          },
         },
-      },
-      {
-        text: 'Fotocamera',
-        onPress: () => {
-          void pickFromCamera();
+        {
+          text: 'Fotocamera',
+          onPress: () => {
+            void pickFromCamera(targetWallId);
+          },
         },
-      },
-    ]);
-  }, [pickFromCamera, pickFromGallery]);
+      ]);
+    },
+    [pickFromCamera, pickFromGallery]
+  );
+
+  const handleRemoveSecondaryWall = useCallback(() => {
+    Alert.alert(
+      'Rimuovi muro secondario',
+      'Vuoi rimuovere il secondo muro e le eventuali prese/mosse su di esso?',
+      [
+        { text: 'Annulla', style: 'cancel' },
+        {
+          text: 'Rimuovi',
+          style: 'destructive',
+          onPress: () => {
+            void (async () => {
+              setBusyLabel('Rimozione muro secondario...');
+              try {
+                await deleteSecondaryWall();
+                setSecondaryWall(null);
+                await loadStats();
+              } catch (error) {
+                const message =
+                  error instanceof Error
+                    ? error.message
+                    : 'Impossibile rimuovere il muro secondario.';
+                Alert.alert('Errore', message);
+              } finally {
+                setBusyLabel(null);
+              }
+            })();
+          },
+        },
+      ]
+    );
+  }, [loadStats]);
 
   const handleOpenWallMapper = useCallback(() => {
     if (!wall || !wall.imageUri) {
@@ -323,7 +385,7 @@ export function WallSettingsScreen() {
 
         <Pressable
           disabled={isBusy}
-          onPress={handleChangeWallPhoto}
+          onPress={() => handleChangeWallPhoto(WALL_PRIMARY_ID)}
           style={({ pressed }) => [
             styles.primaryActionButton,
             {
@@ -333,12 +395,58 @@ export function WallSettingsScreen() {
           ]}
         >
           <Text style={styles.primaryActionTitle}>
-            {hasWallPhoto ? 'Cambia Foto Muro' : 'Carica Foto Muro'}
+            {hasWallPhoto ? 'Cambia Foto Muro Principale' : 'Carica Foto Muro'}
           </Text>
           <Text style={styles.primaryActionSubtitle}>
             Scegli dalla galleria o scatta con la fotocamera
           </Text>
         </Pressable>
+
+        <Pressable
+          disabled={isBusy}
+          onPress={() => handleChangeWallPhoto(WALL_SECONDARY_ID)}
+          style={({ pressed }) => [
+            styles.actionButton,
+            {
+              backgroundColor: colors.card,
+              borderColor: colors.border,
+              opacity: isBusy ? 0.45 : pressed ? 0.8 : 1,
+            },
+          ]}
+        >
+          <Text style={[styles.actionTitle, { color: colors.text }]}>
+            {secondaryWall?.imageUri
+              ? 'Cambia Foto Muro Secondario (a destra)'
+              : 'Aggiungi Muro Secondario (a destra)'}
+          </Text>
+          <Text style={[styles.actionSubtitle, { color: colors.mutedText }]}>
+            {secondaryWall?.imageUri
+              ? `${secondaryWall.imageWidth} × ${secondaryWall.imageHeight} px · Visibile in creazione e se usato`
+              : 'Pannello laterale affiancato a destra del muro principale'}
+          </Text>
+        </Pressable>
+
+        {secondaryWall?.imageUri ? (
+          <Pressable
+            disabled={isBusy}
+            onPress={handleRemoveSecondaryWall}
+            style={({ pressed }) => [
+              styles.actionButton,
+              {
+                backgroundColor: colors.card,
+                borderColor: colors.danger,
+                opacity: isBusy ? 0.45 : pressed ? 0.8 : 1,
+              },
+            ]}
+          >
+            <Text style={[styles.actionTitle, { color: colors.danger }]}>
+              Rimuovi Muro Secondario
+            </Text>
+            <Text style={[styles.actionSubtitle, { color: colors.mutedText }]}>
+              Elimina solo il pannello laterale destro
+            </Text>
+          </Pressable>
+        ) : null}
 
         <Pressable
           disabled={isBusy || !hasWallPhoto}

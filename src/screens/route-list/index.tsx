@@ -13,12 +13,14 @@ import * as Haptics from 'expo-haptics';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { GradeFilterBar } from '@/components/grade-filter-bar';
 import { RouteCard } from '@/components/route-card';
+import { SetterFilterBar } from '@/components/setter-filter-bar';
 import { getDatabase } from '@/db/database';
 import {
   deleteRoute,
   exportSingleRouteJson,
   getWall,
   listRoutes,
+  listSetters,
 } from '@/db/repository';
 import { CloseIcon, PlusIcon, SearchIcon } from '@/screens/shared/icons';
 import { shareJsonFile } from '@/screens/shared/file-share';
@@ -47,8 +49,10 @@ export function RouteListScreen({ type }: RouteListScreenProps) {
 
   const [wall, setWall] = useState<Wall | null>(null);
   const [routes, setRoutes] = useState<Route[]>([]);
+  const [setters, setSetters] = useState<string[]>([]);
   const [stepCounts, setStepCounts] = useState<Record<string, number>>({});
   const [selectedGrade, setSelectedGrade] = useState<FontGrade | null>(null);
+  const [selectedSetter, setSelectedSetter] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -59,14 +63,25 @@ export function RouteListScreen({ type }: RouteListScreenProps) {
         setRefreshing(true);
       }
       try {
-        const [currentWall, filteredRoutes, counts] = await Promise.all([
-          getWall(),
-          listRoutes(type, selectedGrade, searchQuery),
-          fetchStepCountsByRoute(),
-        ]);
+        const [currentWall, filteredRoutes, counts, availableSetters] =
+          await Promise.all([
+            getWall(),
+            listRoutes(type, selectedGrade, searchQuery, selectedSetter),
+            fetchStepCountsByRoute(),
+            listSetters(type),
+          ]);
         setWall(currentWall);
         setRoutes(filteredRoutes);
         setStepCounts(counts);
+        setSetters(availableSetters);
+        if (
+          selectedSetter &&
+          !availableSetters.some(
+            (s) => s.toLowerCase() === selectedSetter.toLowerCase()
+          )
+        ) {
+          setSelectedSetter(null);
+        }
       } catch (error) {
         console.error('Errore caricamento tracciati:', error);
       } finally {
@@ -74,7 +89,7 @@ export function RouteListScreen({ type }: RouteListScreenProps) {
         setRefreshing(false);
       }
     },
-    [type, selectedGrade, searchQuery]
+    [type, selectedGrade, selectedSetter, searchQuery]
   );
 
   useFocusEffect(
@@ -166,6 +181,7 @@ export function RouteListScreen({ type }: RouteListScreenProps) {
 
   const handleResetFilters = useCallback(() => {
     setSelectedGrade(null);
+    setSelectedSetter(null);
     setSearchQuery('');
   }, []);
 
@@ -181,17 +197,31 @@ export function RouteListScreen({ type }: RouteListScreenProps) {
         <RouteCard
           route={item}
           stepCount={stepCounts[item.id] ?? 0}
+          filterGrade={selectedGrade}
+          filterSetter={selectedSetter}
+          filterQuery={searchQuery}
           onEdit={handleEditRoute}
           onShareJson={handleShareJson}
           onDelete={handleDeleteRoute}
         />
       </View>
     ),
-    [handleDeleteRoute, handleEditRoute, handleShareJson, stepCounts]
+    [
+      handleDeleteRoute,
+      handleEditRoute,
+      handleShareJson,
+      searchQuery,
+      selectedGrade,
+      selectedSetter,
+      stepCounts,
+    ]
   );
 
   const hasWallPhoto = Boolean(wall?.imageUri);
-  const hasActiveFilters = selectedGrade !== null || searchQuery.trim().length > 0;
+  const hasActiveFilters =
+    selectedGrade !== null ||
+    selectedSetter !== null ||
+    searchQuery.trim().length > 0;
   const createLabel = type === 'boulder' ? 'Nuovo Boulder' : 'Nuovo Giro';
   const emptyTitle =
     type === 'boulder' ? 'Nessun boulder salvato' : 'Nessun giro salvato';
@@ -239,7 +269,7 @@ export function RouteListScreen({ type }: RouteListScreenProps) {
           <TextInput
             value={searchQuery}
             onChangeText={setSearchQuery}
-            placeholder="Cerca per nome o note..."
+            placeholder="Cerca per nome, tracciatore o note..."
             placeholderTextColor={colors.mutedText}
             style={[styles.searchInput, { color: colors.text }]}
             returnKeyType="search"
@@ -261,6 +291,12 @@ export function RouteListScreen({ type }: RouteListScreenProps) {
       <GradeFilterBar
         selectedGrade={selectedGrade}
         onSelectGrade={setSelectedGrade}
+      />
+
+      <SetterFilterBar
+        setters={setters}
+        selectedSetter={selectedSetter}
+        onSelectSetter={setSelectedSetter}
       />
 
       {loading ? (
@@ -289,7 +325,7 @@ export function RouteListScreen({ type }: RouteListScreenProps) {
               </Text>
               <Text style={[styles.emptySubtitle, { color: colors.mutedText }]}>
                 {hasActiveFilters
-                  ? 'Prova a modificare il grado selezionato o il testo di ricerca.'
+                  ? 'Prova a modificare grado, tracciatore o testo di ricerca.'
                   : hasWallPhoto
                     ? `Tocca "+ ${createLabel}" per segnare le prese e salvare il primo tracciato.`
                     : 'Apri la scheda Muro & Backup per scattare o scegliere la foto del tuo muro.'}

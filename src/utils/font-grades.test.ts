@@ -4,6 +4,7 @@ import {
   FONT_GRADES,
   compareFontGrades,
   filterRoutesByGradeAndQuery,
+  formatRouteGrade,
   isValidFontGrade,
 } from './font-grades';
 
@@ -38,6 +39,7 @@ describe('font-grades', () => {
         name: 'Spigolo Rosso',
         gradeFont: '6B',
         footRule: 'obligated',
+        setterName: 'Lorenzo',
         notes: 'Tallone iniziale',
         createdAt: '2026-01-01T10:00:00.000Z',
       },
@@ -47,6 +49,7 @@ describe('font-grades', () => {
         name: 'Placchetta Tecnica',
         gradeFont: '6B+',
         footRule: 'obligated',
+        setterName: 'Marco',
         createdAt: '2026-01-02T10:00:00.000Z',
       },
       {
@@ -55,6 +58,7 @@ describe('font-grades', () => {
         name: 'Resistenza Blu',
         gradeFont: '6B',
         footRule: 'free',
+        setterName: 'Lorenzo',
         notes: 'Molto continuo',
         createdAt: '2026-01-03T10:00:00.000Z',
       },
@@ -66,6 +70,31 @@ describe('font-grades', () => {
       '2',
     ]);
     expect(filterRoutesByGradeAndQuery(routes, '6B', 'tallone').map((r) => r.id)).toEqual(['1']);
+    expect(filterRoutesByGradeAndQuery(routes, '6B', null as unknown as string, 'lorenzo').map((r) => r.id)).toEqual(['1', '3']);
+    expect(filterRoutesByGradeAndQuery(routes, '6B+', undefined, 'marco').map((r) => r.id)).toEqual(['2']);
+    expect(filterRoutesByGradeAndQuery(routes, '6B', undefined, 'marco')).toEqual([]);
     expect(filterRoutesByGradeAndQuery(routes, '7A', 'rosso')).toEqual([]);
+  });
+
+  it('formats dual grades and filters by secondaryGradeFont', () => {
+    expect(formatRouteGrade('7A')).toBe('7A');
+    expect(formatRouteGrade('7A', '7A')).toBe('7A');
+    expect(formatRouteGrade('7A', '7B')).toBe('7A-7B');
+
+    const routes: Route[] = [
+      {
+        id: 'g1',
+        type: 'giro',
+        name: 'Doppio Top',
+        gradeFont: '7A',
+        secondaryGradeFont: '7B',
+        footRule: 'free',
+        createdAt: '2026-01-01T10:00:00.000Z',
+      },
+    ];
+
+    expect(filterRoutesByGradeAndQuery(routes, '7A').map((r) => r.id)).toEqual(['g1']);
+    expect(filterRoutesByGradeAndQuery(routes, '7B').map((r) => r.id)).toEqual(['g1']);
+    expect(filterRoutesByGradeAndQuery(routes, '7C')).toEqual([]);
   });
 });

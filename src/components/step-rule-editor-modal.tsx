@@ -11,12 +11,15 @@ import {
 
 import { STEP_ROLE_LABELS } from '@/constants';
 import { HOLD_ROLE_COLORS, useThemeColors } from '@/theme';
-import type { MatchRule, StepLimb, StepRole } from '@/types/climbing';
+import type { FontGrade, MatchRule, StepLimb, StepRole } from '@/types/climbing';
+import { FONT_GRADES } from '@/utils/font-grades';
 
 export interface StepRuleFormProps {
   stepOrder: number;
   suggestedOrder?: number;
   role: StepRole;
+  topGrade?: FontGrade;
+  suggestedTopGrades?: readonly FontGrade[];
   limb: StepLimb;
   matchRule: MatchRule;
   note?: string;
@@ -24,6 +27,7 @@ export interface StepRuleFormProps {
     patch: Partial<{
       stepOrder: number;
       role: StepRole;
+      topGrade: FontGrade | undefined;
       limb: StepLimb;
       matchRule: MatchRule;
       note: string;
@@ -39,6 +43,7 @@ const ROLE_OPTIONS: ReadonlyArray<{ value: StepRole; label: string }> = [
   { value: 'hand', label: STEP_ROLE_LABELS.hand },
   { value: 'finish', label: STEP_ROLE_LABELS.finish },
   { value: 'foot_only', label: STEP_ROLE_LABELS.foot_only },
+  { value: 'kneebar', label: STEP_ROLE_LABELS.kneebar },
 ];
 
 const LIMB_OPTIONS: ReadonlyArray<{ value: StepLimb; label: string }> = [
@@ -59,6 +64,8 @@ export function StepRuleForm({
   stepOrder,
   suggestedOrder = 1,
   role,
+  topGrade,
+  suggestedTopGrades = [],
   limb,
   matchRule,
   note = '',
@@ -68,9 +75,14 @@ export function StepRuleForm({
   onCancel,
 }: StepRuleFormProps) {
   const colors = useThemeColors();
+  const [showAllTopGrades, setShowAllTopGrades] = React.useState(false);
   const activeTextOnPrimary =
     colors.scheme === 'dark' ? '#0B0F17' : '#FFFFFF';
   const hasOrder = stepOrder > 0;
+  const uniqueSuggestedGrades = React.useMemo(
+    () => Array.from(new Set(suggestedTopGrades)),
+    [suggestedTopGrades]
+  );
 
   const handleToggleNumbered = (numbered: boolean) => {
     if (numbered === hasOrder) return;
@@ -205,7 +217,10 @@ export function StepRuleForm({
                 onPress={() => {
                   if (isSelected) return;
                   void Haptics.selectionAsync();
-                  onChange({ role: option.value });
+                  onChange({
+                    role: option.value,
+                    ...(option.value !== 'finish' ? { topGrade: undefined } : {}),
+                  });
                 }}
                 accessibilityRole="button"
                 accessibilityState={{ selected: isSelected }}
@@ -239,6 +254,151 @@ export function StepRuleForm({
           })}
         </View>
       </View>
+
+      {role === 'finish' ? (
+        <View style={styles.section}>
+          <Text style={[styles.label, { color: colors.mutedText }]}>
+            Etichetta Top (al posto del numero)
+          </Text>
+          <View style={styles.chipsWrap}>
+            <Pressable
+              onPress={() => {
+                void Haptics.selectionAsync();
+                setShowAllTopGrades(false);
+                onChange({ topGrade: undefined });
+              }}
+              style={({ pressed }) => [
+                styles.chip,
+                {
+                  backgroundColor: !topGrade ? colors.primary : colors.surface,
+                  borderColor: !topGrade ? colors.primary : colors.border,
+                },
+                pressed && styles.pressed,
+              ]}
+            >
+              <Text
+                style={[
+                  styles.chipText,
+                  { color: !topGrade ? activeTextOnPrimary : colors.text },
+                ]}
+              >
+                Usa numero
+              </Text>
+            </Pressable>
+
+            {uniqueSuggestedGrades.map((grade) => {
+              const isSelected = topGrade === grade;
+              return (
+                <Pressable
+                  key={`top-sug-${grade}`}
+                  onPress={() => {
+                    void Haptics.selectionAsync();
+                    setShowAllTopGrades(false);
+                    onChange({ topGrade: grade });
+                  }}
+                  style={({ pressed }) => [
+                    styles.chip,
+                    {
+                      backgroundColor: isSelected ? colors.primary : colors.surface,
+                      borderColor: isSelected ? colors.primary : colors.border,
+                    },
+                    pressed && styles.pressed,
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.chipText,
+                      { color: isSelected ? activeTextOnPrimary : colors.text },
+                    ]}
+                  >
+                    {grade}
+                  </Text>
+                </Pressable>
+              );
+            })}
+
+            <Pressable
+              onPress={() => {
+                void Haptics.selectionAsync();
+                setShowAllTopGrades((prev) => !prev);
+              }}
+              style={({ pressed }) => [
+                styles.chip,
+                {
+                  backgroundColor:
+                    showAllTopGrades ||
+                    (topGrade && !uniqueSuggestedGrades.includes(topGrade))
+                      ? colors.primary
+                      : colors.surface,
+                  borderColor:
+                    showAllTopGrades ||
+                    (topGrade && !uniqueSuggestedGrades.includes(topGrade))
+                      ? colors.primary
+                      : colors.border,
+                },
+                pressed && styles.pressed,
+              ]}
+            >
+              <Text
+                style={[
+                  styles.chipText,
+                  {
+                    color:
+                      showAllTopGrades ||
+                      (topGrade && !uniqueSuggestedGrades.includes(topGrade))
+                        ? activeTextOnPrimary
+                        : colors.text,
+                  },
+                ]}
+              >
+                {topGrade && !uniqueSuggestedGrades.includes(topGrade)
+                  ? `Grado: ${topGrade}`
+                  : 'Scegli grado...'}
+              </Text>
+            </Pressable>
+          </View>
+
+          {showAllTopGrades ? (
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.topGradeScroll}
+            >
+              {FONT_GRADES.map((grade) => {
+                const isSelected = topGrade === grade;
+                return (
+                  <Pressable
+                    key={`top-all-${grade}`}
+                    onPress={() => {
+                      void Haptics.selectionAsync();
+                      onChange({ topGrade: grade });
+                      setShowAllTopGrades(false);
+                    }}
+                    style={[
+                      styles.chip,
+                      {
+                        backgroundColor: isSelected
+                          ? colors.primary
+                          : colors.surface,
+                        borderColor: isSelected ? colors.primary : colors.border,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.chipText,
+                        { color: isSelected ? activeTextOnPrimary : colors.text },
+                      ]}
+                    >
+                      {grade}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+          ) : null}
+        </View>
+      ) : null}
 
       <View style={styles.section}>
         <Text style={[styles.label, { color: colors.mutedText }]}>
@@ -464,6 +624,11 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: 8,
+  },
+  topGradeScroll: {
+    flexDirection: 'row',
+    gap: 6,
+    paddingTop: 4,
   },
   chip: {
     minHeight: 40,

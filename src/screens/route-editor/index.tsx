@@ -23,11 +23,12 @@ import {
   ROUTE_TYPE_LABELS,
   STEP_LIMB_TAGS,
   STEP_ROLE_LABELS,
+  WALL_PRIMARY_ID,
   getDefaultFootRule,
 } from '@/constants';
 import {
   getRouteWithSteps,
-  getWall,
+  getWalls,
   listHolds,
   saveRouteWithSteps,
 } from '@/db/repository';
@@ -49,10 +50,12 @@ import { FONT_GRADES } from '@/utils/font-grades';
 interface StepDraft {
   isNew: boolean;
   id: string;
+  wallId: number;
   holdId: string | null;
   freehandPath: NormalizedPoint[] | null;
   stepOrder: number;
   role: StepRole;
+  topGrade?: FontGrade;
   limb: StepLimb;
   matchRule: MatchRule;
   note: string;
@@ -80,6 +83,7 @@ export function RouteEditorScreen() {
   const initialType: RouteType = params.type === 'giro' ? 'giro' : 'boulder';
 
   const [wall, setWall] = useState<Wall | null>(null);
+  const [secondaryWall, setSecondaryWall] = useState<Wall | null>(null);
   const [holds, setHolds] = useState<Hold[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -92,10 +96,17 @@ export function RouteEditorScreen() {
   const [routeType, setRouteType] = useState<RouteType>(initialType);
   const [name, setName] = useState('');
   const [gradeFont, setGradeFont] = useState<FontGrade>('6A');
+  const [secondaryGradeFont, setSecondaryGradeFont] = useState<
+    FontGrade | undefined
+  >(undefined);
+  const [gradeModalTarget, setGradeModalTarget] = useState<
+    'primary' | 'secondary'
+  >('primary');
   const [footRule, setFootRule] = useState<FootRule>(
     getDefaultFootRule(initialType)
   );
   const [footRuleTouched, setFootRuleTouched] = useState(Boolean(routeIdParam));
+  const [setterName, setSetterName] = useState('');
   const [notes, setNotes] = useState('');
   const [steps, setSteps] = useState<RouteStep[]>([]);
 
@@ -116,17 +127,19 @@ export function RouteEditorScreen() {
     let active = true;
     void (async () => {
       try {
-        const currentWall = await getWall();
-        const [wallHolds, existingRoute] = await Promise.all([
-          currentWall ? listHolds(currentWall.id) : Promise.resolve([]),
-          routeIdParam ? getRouteWithSteps(routeIdParam) : Promise.resolve(null),
-        ]);
+        const [{ primary, secondary }, wallHolds, existingRoute] =
+          await Promise.all([
+            getWalls(),
+            listHolds(),
+            routeIdParam ? getRouteWithSteps(routeIdParam) : Promise.resolve(null),
+          ]);
 
         if (!active) {
           return;
         }
 
-        setWall(currentWall);
+        setWall(primary);
+        setSecondaryWall(secondary);
         setHolds(wallHolds);
 
         if (existingRoute) {
@@ -135,8 +148,10 @@ export function RouteEditorScreen() {
           setRouteType(existingRoute.type);
           setName(existingRoute.name);
           setGradeFont(existingRoute.gradeFont);
+          setSecondaryGradeFont(existingRoute.secondaryGradeFont);
           setFootRule(existingRoute.footRule);
           setFootRuleTouched(true);
+          setSetterName(existingRoute.setterName ?? '');
           setNotes(existingRoute.notes ?? '');
           setSteps(sortSteps(existingRoute.steps));
           setMetadataExpanded(false);
@@ -172,6 +187,9 @@ export function RouteEditorScreen() {
   const handleChangeType = useCallback(
     (nextType: RouteType) => {
       setRouteType(nextType);
+      if (nextType !== 'giro') {
+        setSecondaryGradeFont(undefined);
+      }
       if (!footRuleTouched) {
         setFootRule(getDefaultFootRule(nextType));
       }
@@ -187,6 +205,7 @@ export function RouteEditorScreen() {
       setDraftStep({
         isNew: true,
         id: makeTempStepId(),
+        wallId: hold.wallId,
         holdId: hold.id,
         freehandPath: null,
         stepOrder: nextStepOrder,
@@ -205,10 +224,12 @@ export function RouteEditorScreen() {
     setDraftStep({
       isNew: false,
       id: step.id,
+      wallId: step.wallId ?? WALL_PRIMARY_ID,
       holdId: step.holdId,
       freehandPath: step.freehandPath,
       stepOrder: step.stepOrder,
       role: step.role,
+      topGrade: step.topGrade,
       limb: step.limb,
       matchRule: step.matchRule,
       note: step.note ?? '',
@@ -262,7 +283,7 @@ export function RouteEditorScreen() {
   );
 
   const handleCompleteLasso = useCallback(
-    (points: NormalizedPoint[]) => {
+    (points: NormalizedPoint[], targetWallId: number) => {
       if (points.length < 3) {
         return;
       }
@@ -271,6 +292,7 @@ export function RouteEditorScreen() {
       setDraftStep({
         isNew: true,
         id: makeTempStepId(),
+        wallId: targetWallId,
         holdId: null,
         freehandPath: points,
         stepOrder: nextStepOrder,
@@ -289,6 +311,7 @@ export function RouteEditorScreen() {
       patch: Partial<{
         stepOrder: number;
         role: StepRole;
+        topGrade: FontGrade | undefined;
         limb: StepLimb;
         matchRule: MatchRule;
         note: string;
@@ -310,10 +333,14 @@ export function RouteEditorScreen() {
     const nextStep: RouteStep = {
       id: draftStep.id,
       routeId: existingId ?? 'draft',
+      wallId: draftStep.wallId,
       stepOrder: sanitizedOrder,
       holdId: draftStep.holdId,
       freehandPath: draftStep.freehandPath,
       role: draftStep.role,
+      ...(draftStep.role === 'finish' && draftStep.topGrade
+        ? { topGrade: draftStep.topGrade }
+        : {}),
       limb: draftStep.limb,
       matchRule: draftStep.matchRule,
       ...(trimmedNote.length > 0 ? { note: trimmedNote } : {}),
@@ -362,6 +389,7 @@ export function RouteEditorScreen() {
 
     setSaving(true);
     try {
+      const trimmedSetter = setterName.trim();
       const trimmedNotes = notes.trim();
       await saveRouteWithSteps(
         {
@@ -370,15 +398,25 @@ export function RouteEditorScreen() {
           type: routeType,
           name: trimmedName,
           gradeFont,
+          ...(routeType === 'giro' &&
+          secondaryGradeFont &&
+          secondaryGradeFont !== gradeFont
+            ? { secondaryGradeFont }
+            : {}),
           footRule,
+          ...(trimmedSetter.length > 0 ? { setterName: trimmedSetter } : {}),
           ...(trimmedNotes.length > 0 ? { notes: trimmedNotes } : {}),
         },
         steps.map((step) => ({
           id: step.id,
+          wallId: step.wallId ?? WALL_PRIMARY_ID,
           stepOrder: step.stepOrder,
           holdId: step.holdId,
           freehandPath: step.freehandPath,
           role: step.role,
+          ...(step.role === 'finish' && step.topGrade
+            ? { topGrade: step.topGrade }
+            : {}),
           limb: step.limb,
           matchRule: step.matchRule,
           ...(step.note !== undefined ? { note: step.note } : {}),
@@ -405,6 +443,8 @@ export function RouteEditorScreen() {
     routeType,
     router,
     saving,
+    secondaryGradeFont,
+    setterName,
     steps,
   ]);
 
@@ -511,7 +551,10 @@ export function RouteEditorScreen() {
               />
 
               <Pressable
-                onPress={() => setGradeModalVisible(true)}
+                onPress={() => {
+                  setGradeModalTarget('primary');
+                  setGradeModalVisible(true);
+                }}
                 style={[
                   styles.gradeSelector,
                   { backgroundColor: colors.primary },
@@ -519,6 +562,36 @@ export function RouteEditorScreen() {
               >
                 <Text style={styles.gradeSelectorText}>{gradeFont} ▾</Text>
               </Pressable>
+
+              {routeType === 'giro' ? (
+                <Pressable
+                  onPress={() => {
+                    setGradeModalTarget('secondary');
+                    setGradeModalVisible(true);
+                  }}
+                  style={[
+                    styles.gradeSelector,
+                    {
+                      backgroundColor: secondaryGradeFont
+                        ? colors.primary
+                        : colors.surface,
+                      borderWidth: secondaryGradeFont ? 0 : 1,
+                      borderColor: colors.border,
+                    },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.gradeSelectorText,
+                      {
+                        color: secondaryGradeFont ? '#FFFFFF' : colors.text,
+                      },
+                    ]}
+                  >
+                    {secondaryGradeFont ? `${secondaryGradeFont} ▾` : '+2°'}
+                  </Text>
+                </Pressable>
+              ) : null}
 
               <Pressable
                 onPress={() => setMetadataExpanded((prev) => !prev)}
@@ -618,6 +691,22 @@ export function RouteEditorScreen() {
                 </View>
 
                 <TextInput
+                  value={setterName}
+                  onChangeText={setSetterName}
+                  placeholder="Tracciatore (opzionale, es. Lorenzo)"
+                  placeholderTextColor={colors.mutedText}
+                  maxLength={60}
+                  style={[
+                    styles.notesInput,
+                    {
+                      color: colors.text,
+                      backgroundColor: colors.surface,
+                      borderColor: colors.border,
+                    },
+                  ]}
+                />
+
+                <TextInput
                   value={notes}
                   onChangeText={setNotes}
                   placeholder="Note generali (opzionale, es. partenza seduto)"
@@ -638,13 +727,14 @@ export function RouteEditorScreen() {
           <View style={styles.canvasWrapper}>
             <WallCanvas
               wall={wall}
+              secondaryWall={secondaryWall}
               holds={holds}
               steps={steps}
               mode="edit_route"
               tool={tool}
               selectedHoldId={selectedHoldId}
               selectedStepOrder={selectedStepOrder}
-              onTapPoint={handleTapPoint}
+              onTapPoint={(pt) => handleTapPoint(pt)}
               onTapHold={handleTapHold}
               onCompleteLasso={handleCompleteLasso}
             />
@@ -746,7 +836,11 @@ export function RouteEditorScreen() {
                         ]}
                       >
                         <Text style={styles.stepOrderText}>
-                          {step.stepOrder > 0 ? step.stepOrder : '•'}
+                          {step.role === 'finish' && step.topGrade
+                            ? step.topGrade
+                            : step.stepOrder > 0
+                              ? step.stepOrder
+                              : '•'}
                         </Text>
                       </View>
 
@@ -800,16 +894,48 @@ export function RouteEditorScreen() {
             onPress={() => {}}
           >
             <Text style={[styles.modalTitle, { color: colors.text }]}>
-              Seleziona Grado Font
+              {gradeModalTarget === 'secondary'
+                ? 'Seleziona 2° Grado Font'
+                : 'Seleziona Grado Font'}
             </Text>
+            {gradeModalTarget === 'secondary' && secondaryGradeFont ? (
+              <Pressable
+                onPress={() => {
+                  setSecondaryGradeFont(undefined);
+                  setGradeModalVisible(false);
+                  void Haptics.selectionAsync();
+                }}
+                style={[
+                  styles.choiceSecondaryButton,
+                  {
+                    backgroundColor: colors.surface,
+                    borderColor: colors.border,
+                    marginBottom: 8,
+                  },
+                ]}
+              >
+                <Text style={[styles.choiceSecondaryText, { color: colors.danger }]}>
+                  Rimuovi 2° grado
+                </Text>
+              </Pressable>
+            ) : null}
             <View style={styles.gradeGrid}>
               {FONT_GRADES.map((grade) => {
-                const active = gradeFont === grade;
+                const active =
+                  gradeModalTarget === 'secondary'
+                    ? secondaryGradeFont === grade
+                    : gradeFont === grade;
                 return (
                   <Pressable
                     key={grade}
                     onPress={() => {
-                      setGradeFont(grade);
+                      if (gradeModalTarget === 'secondary') {
+                        setSecondaryGradeFont(
+                          grade === gradeFont ? undefined : grade
+                        );
+                      } else {
+                        setGradeFont(grade);
+                      }
                       setGradeModalVisible(false);
                       void Haptics.selectionAsync();
                     }}
@@ -936,6 +1062,12 @@ export function RouteEditorScreen() {
                   stepOrder={draftStep.stepOrder}
                   suggestedOrder={nextStepOrder}
                   role={draftStep.role}
+                  topGrade={draftStep.topGrade}
+                  suggestedTopGrades={
+                    secondaryGradeFont && secondaryGradeFont !== gradeFont
+                      ? [gradeFont, secondaryGradeFont]
+                      : [gradeFont]
+                  }
                   limb={draftStep.limb}
                   matchRule={draftStep.matchRule}
                   note={draftStep.note}

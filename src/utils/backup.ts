@@ -17,7 +17,13 @@ import { isValidFontGrade } from './font-grades';
 
 const VALID_ROUTE_TYPES = new Set<RouteType>(['boulder', 'giro']);
 const VALID_FOOT_RULES = new Set<FootRule>(['obligated', 'free', 'marked_only']);
-const VALID_STEP_ROLES = new Set<StepRole>(['start', 'hand', 'finish', 'foot_only']);
+const VALID_STEP_ROLES = new Set<StepRole>([
+  'start',
+  'hand',
+  'finish',
+  'foot_only',
+  'kneebar',
+]);
 const VALID_STEP_LIMBS = new Set<StepLimb>([
   'any',
   'hand_dx',
@@ -152,14 +158,27 @@ function parseRouteStep(value: unknown, index: number, routeContext: string): Ro
   }
 
   const note = typeof value.note === 'string' ? value.note : undefined;
+  const wallId =
+    value.wallId !== undefined
+      ? assertFiniteNumber(value.wallId, `${ctx}.wallId`)
+      : undefined;
+  let topGrade: RouteStep['topGrade'];
+  if (value.topGrade !== undefined && value.topGrade !== null) {
+    if (typeof value.topGrade !== 'string' || !isValidFontGrade(value.topGrade)) {
+      throw new Error(`topGrade non valido in ${ctx}.`);
+    }
+    topGrade = value.topGrade;
+  }
 
   return {
     id,
     routeId,
+    ...(wallId !== undefined ? { wallId } : {}),
     stepOrder,
     holdId,
     freehandPath,
     role: value.role as StepRole,
+    ...(topGrade !== undefined ? { topGrade } : {}),
     limb: value.limb as StepLimb,
     matchRule: value.matchRule as MatchRule,
     ...(note !== undefined ? { note } : {}),
@@ -179,6 +198,16 @@ function parseRouteWithSteps(value: unknown, ctx: string): RouteWithSteps {
   if (typeof value.gradeFont !== 'string' || !isValidFontGrade(value.gradeFont)) {
     throw new Error(`gradeFont non valido in ${ctx}.`);
   }
+  let secondaryGradeFont: RouteWithSteps['secondaryGradeFont'];
+  if (value.secondaryGradeFont !== undefined && value.secondaryGradeFont !== null) {
+    if (
+      typeof value.secondaryGradeFont !== 'string' ||
+      !isValidFontGrade(value.secondaryGradeFont)
+    ) {
+      throw new Error(`secondaryGradeFont non valido in ${ctx}.`);
+    }
+    secondaryGradeFont = value.secondaryGradeFont;
+  }
   if (
     typeof value.footRule !== 'string' ||
     !VALID_FOOT_RULES.has(value.footRule as FootRule)
@@ -186,6 +215,10 @@ function parseRouteWithSteps(value: unknown, ctx: string): RouteWithSteps {
     throw new Error(`footRule non valido in ${ctx}.`);
   }
   const createdAt = assertNonEmptyString(value.createdAt, `${ctx}.createdAt`);
+  const setterName =
+    typeof value.setterName === 'string' && value.setterName.trim().length > 0
+      ? value.setterName.trim()
+      : undefined;
   const notes = typeof value.notes === 'string' ? value.notes : undefined;
 
   if (!Array.isArray(value.steps)) {
@@ -201,7 +234,9 @@ function parseRouteWithSteps(value: unknown, ctx: string): RouteWithSteps {
     type: value.type as RouteType,
     name,
     gradeFont: value.gradeFont,
+    ...(secondaryGradeFont !== undefined ? { secondaryGradeFont } : {}),
     footRule: value.footRule as FootRule,
+    ...(setterName !== undefined ? { setterName } : {}),
     ...(notes !== undefined ? { notes } : {}),
     createdAt,
     steps,
@@ -260,13 +295,17 @@ export function parseWallBackup(jsonString: string): WallBackupPayload {
   }
 
   const wall = parsed.wall === null ? null : parseWallBackupWall(parsed.wall);
+  const secondaryWall =
+    parsed.secondaryWall === undefined || parsed.secondaryWall === null
+      ? parsed.secondaryWall
+      : parseWallBackupWall(parsed.secondaryWall);
 
   if (!Array.isArray(parsed.holds)) {
     throw new Error('Campo "holds" mancante o non valido.');
   }
   const holds = parsed.holds.map((hold, idx) => parseHold(hold, idx));
 
-  if (wall === null && holds.length > 0) {
+  if (wall === null && !secondaryWall && holds.length > 0) {
     throw new Error('Backup incoerente: presenti prese senza alcun muro.');
   }
 
@@ -284,6 +323,7 @@ export function parseWallBackup(jsonString: string): WallBackupPayload {
     version: 1,
     ...(exportedAt !== undefined ? { exportedAt } : {}),
     wall,
+    ...(secondaryWall !== undefined ? { secondaryWall } : {}),
     holds,
     routes,
   };
