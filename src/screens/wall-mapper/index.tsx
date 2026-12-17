@@ -3,11 +3,12 @@ import {
   ActivityIndicator,
   Alert,
   Pressable,
+  StatusBar,
   StyleSheet,
   Text,
   View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
 import { useRouter } from 'expo-router';
 import {
@@ -21,6 +22,7 @@ import {
   saveHold,
   updateHold,
 } from '@/db/repository';
+import { ChevronLeftIcon } from '@/screens/shared/icons';
 import { useThemeColors } from '@/theme';
 import type { Hold, NormalizedPoint, Wall } from '@/types/climbing';
 import { computeWallHoldScale } from '@/utils/geometry';
@@ -33,6 +35,7 @@ function clampRadius(value: number, min: number, max: number): number {
 
 export function WallMapperScreen() {
   const colors = useThemeColors();
+  const insets = useSafeAreaInsets();
   const router = useRouter();
 
   const [wall, setWall] = useState<Wall | null>(null);
@@ -264,66 +267,74 @@ export function WallMapperScreen() {
       : circleRadius;
 
   return (
-    <SafeAreaView
-      edges={['top', 'bottom']}
-      style={[styles.container, { backgroundColor: colors.background }]}
-    >
+    <View style={[styles.container, { backgroundColor: '#181B22' }]}>
+      <StatusBar barStyle="light-content" />
+
       <View
         style={[
-          styles.header,
-          { backgroundColor: colors.card, borderBottomColor: colors.border },
+          styles.topBar,
+          {
+            backgroundColor: colors.accentCta,
+            paddingTop: insets.top,
+          },
         ]}
       >
-        <Pressable
-          onPress={() => router.back()}
-          hitSlop={8}
-          style={styles.headerButton}
-        >
-          <Text style={[styles.headerButtonText, { color: colors.primary }]}>
-            Chiudi
-          </Text>
-        </Pressable>
+        <View style={styles.topBarInner}>
+          <Pressable
+            onPress={() => router.back()}
+            hitSlop={8}
+            accessibilityRole="button"
+            accessibilityLabel="Chiudi"
+            style={({ pressed }) => [
+              styles.topBarButton,
+              pressed && styles.topBarButtonPressed,
+            ]}
+          >
+            <ChevronLeftIcon size={24} color="#FFFFFF" />
+          </Pressable>
 
-        <View style={styles.headerCenter}>
-          <Text style={[styles.headerTitle, { color: colors.text }]}>
-            Mappa Prese
-          </Text>
-          <Text style={[styles.headerSubtitle, { color: colors.mutedText }]}>
-            {holds.length} {holds.length === 1 ? 'presa' : 'prese'}
-          </Text>
+          <View style={styles.topBarCenter}>
+            <Text numberOfLines={1} style={styles.topBarTitle}>
+              Mappa Prese
+            </Text>
+            <Text numberOfLines={1} style={styles.topBarSubtitle}>
+              {holds.length} {holds.length === 1 ? 'presa' : 'prese'}
+            </Text>
+          </View>
+
+          <View style={styles.topBarRightSpacer} />
         </View>
-
-        <View style={styles.headerRightSpacer} />
       </View>
 
       {loading ? (
         <View style={styles.centerState}>
-          <ActivityIndicator size="large" color={colors.primary} />
+          <ActivityIndicator size="large" color={colors.accentCta} />
         </View>
       ) : !wall || !wall.imageUri ? (
         <View style={styles.centerState}>
-          <Text style={[styles.emptyText, { color: colors.text }]}>
+          <Text style={styles.emptyText}>
             Nessuna foto del muro disponibile.
           </Text>
           <Pressable
             onPress={() => router.back()}
-            style={[styles.primaryPill, { backgroundColor: colors.primary }]}
+            hitSlop={6}
+            accessibilityRole="button"
+            accessibilityLabel="Torna indietro"
+            style={({ pressed }) => [
+              styles.primaryPill,
+              {
+                backgroundColor: colors.accentCta,
+                opacity: pressed ? 0.85 : 1,
+              },
+            ]}
           >
             <Text style={styles.primaryPillText}>Torna indietro</Text>
           </Pressable>
         </View>
       ) : (
         <>
-          <View
-            style={[
-              styles.hintBar,
-              { backgroundColor: colors.surface, borderBottomColor: colors.border },
-            ]}
-          >
-            <Text
-              numberOfLines={1}
-              style={[styles.hintText, { color: colors.mutedText }]}
-            >
+          <View style={styles.hintBar}>
+            <Text numberOfLines={1} style={styles.hintText}>
               {toolHint}
             </Text>
           </View>
@@ -349,58 +360,91 @@ export function WallMapperScreen() {
           <View
             style={[
               styles.bottomDock,
-              { backgroundColor: colors.card, borderTopColor: colors.border },
+              { paddingBottom: Math.max(14, insets.bottom + 6) },
             ]}
           >
             {selectedHold ? (
-              <View
-                style={[
-                  styles.selectedBar,
-                  { backgroundColor: colors.surface, borderColor: colors.border },
-                ]}
-              >
-                <Text style={[styles.selectedLabel, { color: colors.text }]}>
-                  {selectedHold.shapeType === 'circle'
-                    ? 'Presa (Cerchio)'
-                    : 'Presa (Lasso)'}
-                </Text>
+              <View style={styles.selectedBar}>
+                <View style={styles.selectedInfo}>
+                  <Text numberOfLines={1} style={styles.selectedLabel}>
+                    Selezionata
+                  </Text>
+                  <Text numberOfLines={1} style={styles.selectedShape}>
+                    {selectedHold.shapeType === 'circle' ? 'Cerchio' : 'Lasso'}
+                  </Text>
+                </View>
                 <View style={styles.selectedActions}>
                   <Pressable
                     onPress={handleDeleteSelected}
+                    hitSlop={6}
+                    accessibilityRole="button"
+                    accessibilityLabel="Elimina presa"
                     style={({ pressed }) => [
                       styles.deleteButton,
-                      {
-                        backgroundColor: colors.danger,
-                        opacity: pressed ? 0.85 : 1,
-                      },
+                      { opacity: pressed ? 0.82 : 1 },
                     ]}
                   >
-                    <Text style={styles.deleteButtonText}>Elimina</Text>
+                    <Text style={styles.deleteButtonText}>Elimina presa</Text>
                   </Pressable>
                   <Pressable
                     onPress={() => setSelectedHoldId(null)}
+                    hitSlop={6}
+                    accessibilityRole="button"
+                    accessibilityLabel="Deseleziona"
                     style={({ pressed }) => [
                       styles.deselectButton,
-                      {
-                        borderColor: colors.border,
-                        backgroundColor: colors.card,
-                        opacity: pressed ? 0.8 : 1,
-                      },
+                      { opacity: pressed ? 0.8 : 1 },
                     ]}
                   >
-                    <Text style={[styles.deselectButtonText, { color: colors.text }]}>
-                      Deseleziona
-                    </Text>
+                    <Text style={styles.deselectButtonText}>Deseleziona</Text>
                   </Pressable>
                 </View>
               </View>
             ) : null}
 
             {showRadiusControls ? (
-              <View style={styles.radiusRow}>
-                <Text style={[styles.radiusLabel, { color: colors.mutedText }]}>
-                  Raggio cerchio
-                </Text>
+              <View style={styles.radiusCard}>
+                <View style={styles.radiusTopRow}>
+                  <Text style={styles.radiusLabel}>Raggio cerchio</Text>
+
+                  <View style={styles.stepperGroup}>
+                    <Pressable
+                      onPress={() => {
+                        void updateRadiusValue(
+                          displayedRadius - holdScale.circleRadiusStep
+                        );
+                      }}
+                      hitSlop={6}
+                      accessibilityRole="button"
+                      accessibilityLabel="Riduci raggio cerchio"
+                      style={({ pressed }) => [
+                        styles.stepperButton,
+                        { opacity: pressed ? 0.78 : 1 },
+                      ]}
+                    >
+                      <Text style={styles.stepperText}>-</Text>
+                    </Pressable>
+                    <Text style={styles.radiusValueText}>
+                      {(displayedRadius * 100).toFixed(1)}%
+                    </Text>
+                    <Pressable
+                      onPress={() => {
+                        void updateRadiusValue(
+                          displayedRadius + holdScale.circleRadiusStep
+                        );
+                      }}
+                      hitSlop={6}
+                      accessibilityRole="button"
+                      accessibilityLabel="Aumenta raggio cerchio"
+                      style={({ pressed }) => [
+                        styles.stepperButton,
+                        { opacity: pressed ? 0.78 : 1 },
+                      ]}
+                    >
+                      <Text style={styles.stepperText}>+</Text>
+                    </Pressable>
+                  </View>
+                </View>
 
                 <View style={styles.radiusPresets}>
                   {holdScale.radiusPresets.map((preset) => {
@@ -413,18 +457,24 @@ export function WallMapperScreen() {
                         onPress={() => {
                           void updateRadiusValue(preset);
                         }}
-                        style={[
+                        hitSlop={6}
+                        accessibilityRole="button"
+                        accessibilityState={{ selected: active }}
+                        style={({ pressed }) => [
                           styles.presetChip,
                           {
-                            backgroundColor: active ? colors.primary : colors.surface,
-                            borderColor: active ? colors.primary : colors.border,
+                            backgroundColor: active
+                              ? colors.accentCta
+                              : '#181B22',
+                            borderColor: active ? colors.accentCta : '#384052',
+                            opacity: pressed ? 0.82 : 1,
                           },
                         ]}
                       >
                         <Text
                           style={[
                             styles.presetChipText,
-                            { color: active ? '#FFFFFF' : colors.text },
+                            { color: active ? '#FFFFFF' : '#CBD5E1' },
                           ]}
                         >
                           {(preset * 100).toFixed(1)}%
@@ -432,38 +482,6 @@ export function WallMapperScreen() {
                       </Pressable>
                     );
                   })}
-                </View>
-
-                <View style={styles.stepperGroup}>
-                  <Pressable
-                    onPress={() => {
-                      void updateRadiusValue(
-                        displayedRadius - holdScale.circleRadiusStep
-                      );
-                    }}
-                    style={[
-                      styles.stepperButton,
-                      { backgroundColor: colors.surface, borderColor: colors.border },
-                    ]}
-                  >
-                    <Text style={[styles.stepperText, { color: colors.text }]}>-</Text>
-                  </Pressable>
-                  <Text style={[styles.radiusValueText, { color: colors.text }]}>
-                    {(displayedRadius * 100).toFixed(1)}%
-                  </Text>
-                  <Pressable
-                    onPress={() => {
-                      void updateRadiusValue(
-                        displayedRadius + holdScale.circleRadiusStep
-                      );
-                    }}
-                    style={[
-                      styles.stepperButton,
-                      { backgroundColor: colors.surface, borderColor: colors.border },
-                    ]}
-                  >
-                    <Text style={[styles.stepperText, { color: colors.text }]}>+</Text>
-                  </Pressable>
                 </View>
               </View>
             ) : null}
@@ -484,18 +502,22 @@ export function WallMapperScreen() {
                       setTool(item.id);
                       void Haptics.selectionAsync();
                     }}
-                    style={[
+                    hitSlop={4}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: active }}
+                    style={({ pressed }) => [
                       styles.toolButton,
                       {
-                        backgroundColor: active ? colors.primary : colors.surface,
-                        borderColor: active ? colors.primary : colors.border,
+                        backgroundColor: active ? colors.accentCta : '#242934',
+                        borderColor: active ? colors.accentCta : '#384052',
+                        opacity: pressed ? 0.85 : 1,
                       },
                     ]}
                   >
                     <Text
                       style={[
                         styles.toolButtonText,
-                        { color: active ? '#FFFFFF' : colors.text },
+                        { color: active ? '#FFFFFF' : '#CBD5E1' },
                       ]}
                     >
                       {item.label}
@@ -507,7 +529,7 @@ export function WallMapperScreen() {
           </View>
         </>
       )}
-    </SafeAreaView>
+    </View>
   );
 }
 
@@ -515,43 +537,53 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
   },
-  header: {
+  topBar: {
+    width: '100%',
+  },
+  topBarInner: {
+    height: 52,
+    paddingHorizontal: 8,
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    borderBottomWidth: 1,
   },
-  headerButton: {
-    minWidth: 64,
-    paddingVertical: 4,
-  },
-  headerButtonText: {
-    fontSize: 16,
-    fontWeight: '700',
-  },
-  headerCenter: {
+  topBarButton: {
+    width: 44,
+    height: 44,
     alignItems: 'center',
+    justifyContent: 'center',
   },
-  headerTitle: {
-    fontSize: 16,
+  topBarButtonPressed: {
+    opacity: 0.72,
+  },
+  topBarCenter: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  topBarTitle: {
+    fontSize: 17,
     fontWeight: '800',
+    color: '#FFFFFF',
   },
-  headerSubtitle: {
+  topBarSubtitle: {
     fontSize: 12,
     fontWeight: '600',
+    color: 'rgba(255, 255, 255, 0.86)',
   },
-  headerRightSpacer: {
-    minWidth: 64,
+  topBarRightSpacer: {
+    width: 44,
   },
   hintBar: {
-    paddingHorizontal: 14,
-    paddingVertical: 6,
+    backgroundColor: '#1E222B',
+    borderBottomColor: '#2C3240',
     borderBottomWidth: 1,
+    paddingHorizontal: 14,
+    paddingVertical: 7,
   },
   hintText: {
+    color: '#9CA3AF',
     fontSize: 12,
+    fontWeight: '500',
     textAlign: 'center',
   },
   canvasWrapper: {
@@ -560,20 +592,25 @@ const styles = StyleSheet.create({
   },
   centerState: {
     flex: 1,
+    backgroundColor: '#181B22',
     alignItems: 'center',
     justifyContent: 'center',
     padding: 24,
-    gap: 14,
+    gap: 16,
   },
   emptyText: {
-    fontSize: 16,
+    color: '#F1F5F9',
+    fontSize: 15,
     fontWeight: '600',
     textAlign: 'center',
   },
   primaryPill: {
-    paddingHorizontal: 18,
+    minHeight: 44,
+    paddingHorizontal: 22,
     paddingVertical: 10,
-    borderRadius: 10,
+    borderRadius: 999,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   primaryPillText: {
     color: '#FFFFFF',
@@ -581,94 +618,134 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   bottomDock: {
+    backgroundColor: '#181B22',
+    borderTopColor: '#2C3240',
     borderTopWidth: 1,
     paddingHorizontal: 12,
-    paddingVertical: 10,
+    paddingTop: 10,
     gap: 10,
   },
   selectedBar: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    backgroundColor: '#242934',
+    borderColor: '#384052',
     borderWidth: 1,
-    borderRadius: 10,
-    paddingHorizontal: 10,
+    borderRadius: 12,
+    paddingHorizontal: 12,
     paddingVertical: 8,
     gap: 8,
   },
+  selectedInfo: {
+    flexShrink: 1,
+    gap: 1,
+  },
   selectedLabel: {
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  selectedActions: {
-    flexDirection: 'row',
-    gap: 8,
-  },
-  deleteButton: {
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 8,
-  },
-  deleteButtonText: {
     color: '#FFFFFF',
     fontSize: 13,
     fontWeight: '700',
   },
-  deselectButton: {
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 8,
-    borderWidth: 1,
-  },
-  deselectButtonText: {
-    fontSize: 13,
+  selectedShape: {
+    color: '#9CA3AF',
+    fontSize: 11,
     fontWeight: '600',
   },
-  radiusRow: {
+  selectedActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  deleteButton: {
+    backgroundColor: '#EF4444',
+    minHeight: 36,
+    paddingHorizontal: 12,
+    borderRadius: 999,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  deleteButtonText: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  deselectButton: {
+    backgroundColor: '#181B22',
+    borderColor: '#384052',
+    borderWidth: 1,
+    minHeight: 36,
+    paddingHorizontal: 12,
+    borderRadius: 999,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  deselectButtonText: {
+    color: '#CBD5E1',
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  radiusCard: {
+    backgroundColor: '#242934',
+    borderColor: '#384052',
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    gap: 8,
+  },
+  radiusTopRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 8,
   },
   radiusLabel: {
-    fontSize: 12,
+    color: '#FFFFFF',
+    fontSize: 13,
     fontWeight: '700',
   },
   radiusPresets: {
     flexDirection: 'row',
-    gap: 4,
+    gap: 6,
   },
   presetChip: {
-    paddingHorizontal: 7,
-    paddingVertical: 5,
-    borderRadius: 8,
+    flex: 1,
+    minHeight: 34,
+    paddingHorizontal: 6,
+    borderRadius: 999,
     borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   presetChipText: {
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '700',
   },
   stepperGroup: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: 8,
   },
   stepperButton: {
-    width: 32,
-    height: 32,
-    borderRadius: 8,
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: '#181B22',
+    borderColor: '#384052',
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
   },
   stepperText: {
-    fontSize: 17,
+    color: '#FFFFFF',
+    fontSize: 18,
     fontWeight: '700',
   },
   radiusValueText: {
-    fontSize: 12,
+    color: '#FFFFFF',
+    fontSize: 13,
     fontWeight: '700',
-    minWidth: 38,
+    minWidth: 42,
     textAlign: 'center',
   },
   toolSwitchRow: {
@@ -678,7 +755,7 @@ const styles = StyleSheet.create({
   toolButton: {
     flex: 1,
     minHeight: 42,
-    borderRadius: 10,
+    borderRadius: 999,
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',

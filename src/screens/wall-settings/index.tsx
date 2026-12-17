@@ -25,8 +25,24 @@ import {
   saveWallPhoto,
 } from '@/db/repository';
 import { shareJsonFile } from '@/screens/shared/file-share';
+import {
+  BoulderIcon,
+  CameraIcon,
+  ChevronRightIcon,
+  DownloadIcon,
+  MapHoldsIcon,
+  RockWallIcon,
+  TrashIcon,
+  UploadIcon,
+  WallIcon,
+} from '@/screens/shared/icons';
 import { useThemeColors } from '@/theme';
 import type { Wall } from '@/types/climbing';
+
+const ACCENT_SKY = '#0EA5E9';
+const ACCENT_ORANGE = '#F97316';
+const ACCENT_CRIMSON = '#EC1C3E';
+const ACCENT_EMERALD = '#10B981';
 
 export function WallSettingsScreen() {
   const colors = useThemeColors();
@@ -283,240 +299,505 @@ export function WallSettingsScreen() {
   }, [performImportBackup]);
 
   const hasWallPhoto = Boolean(wall?.imageUri);
+  const hasSecondaryWall = Boolean(secondaryWall?.imageUri);
   const isBusy = busyLabel !== null;
+  const isLight = colors.scheme === 'light';
+
+  const dangerTint = isLight
+    ? 'rgba(220, 38, 38, 0.12)'
+    : 'rgba(239, 68, 68, 0.18)';
 
   return (
     <ScrollView
       style={[styles.container, { backgroundColor: colors.background }]}
       contentContainerStyle={styles.content}
+      showsVerticalScrollIndicator={false}
     >
+      {/* Hero Wall Preview Card */}
       <View
         style={[
-          styles.previewCard,
+          styles.heroCardWrapper,
           { backgroundColor: colors.card, borderColor: colors.border },
+          isLight && styles.cardShadowLight,
         ]}
       >
-        {loading ? (
-          <View style={styles.previewPlaceholder}>
-            <ActivityIndicator size="large" color={colors.primary} />
-          </View>
-        ) : hasWallPhoto && wall ? (
-          <Image
-            source={{ uri: wall.imageUri }}
-            style={styles.previewImage}
-            contentFit="contain"
-            transition={150}
-          />
-        ) : (
-          <View style={styles.previewPlaceholder}>
-            <Text style={[styles.emptyPreviewTitle, { color: colors.text }]}>
-              Nessuna foto del muro
-            </Text>
-            <Text style={[styles.emptyPreviewSubtitle, { color: colors.mutedText }]}>
-              Carica una foto frontale del pannello dalla galleria o scattala ora.
-            </Text>
-          </View>
-        )}
-
-        {wall ? (
-          <View style={[styles.previewFooter, { borderTopColor: colors.border }]}>
-            <Text style={[styles.wallName, { color: colors.text }]}>
-              {wall.name}
-            </Text>
-            {hasWallPhoto ? (
-              <Text style={[styles.wallDimensions, { color: colors.mutedText }]}>
-                {wall.imageWidth} × {wall.imageHeight} px
+        <View style={styles.heroCardInner}>
+          {loading ? (
+            <View style={styles.previewLoadingContainer}>
+              <ActivityIndicator size="large" color={colors.accentCta} />
+            </View>
+          ) : hasWallPhoto && wall ? (
+            <View style={styles.previewMediaContainer}>
+              <Image
+                source={{ uri: wall.imageUri }}
+                style={styles.previewImage}
+                contentFit="contain"
+                transition={150}
+              />
+              <View style={styles.overlayBadgeRow} pointerEvents="none">
+                {hasSecondaryWall ? (
+                  <View style={styles.overlaySecondaryPill}>
+                    <View
+                      style={[
+                        styles.overlayStatusDot,
+                        { backgroundColor: ACCENT_EMERALD },
+                      ]}
+                    />
+                    <Text style={styles.overlayPillText}>+ Muro 2</Text>
+                  </View>
+                ) : null}
+                <View style={styles.overlayResolutionPill}>
+                  <Text style={styles.overlayPillText}>
+                    {wall.imageWidth} × {wall.imageHeight} px
+                  </Text>
+                </View>
+              </View>
+            </View>
+          ) : (
+            <View
+              style={[
+                styles.previewEmptyContainer,
+                { backgroundColor: colors.surface },
+              ]}
+            >
+              <View
+                style={[
+                  styles.emptyIconCircle,
+                  {
+                    backgroundColor: colors.card,
+                    borderColor: colors.border,
+                  },
+                ]}
+              >
+                <CameraIcon size={24} color={colors.mutedText} />
+              </View>
+              <Text style={[styles.emptyPreviewTitle, { color: colors.text }]}>
+                Nessuna foto del muro
               </Text>
-            ) : null}
-          </View>
-        ) : null}
+              <Text
+                style={[styles.emptyPreviewSubtitle, { color: colors.mutedText }]}
+              >
+                Carica una foto frontale del pannello dalla galleria o scattala
+                ora.
+              </Text>
+            </View>
+          )}
+
+          {wall ? (
+            <View
+              style={[
+                styles.previewFooter,
+                { borderTopColor: colors.divider },
+              ]}
+            >
+              <Text
+                style={[styles.wallName, { color: colors.text }]}
+                numberOfLines={1}
+              >
+                {wall.name}
+              </Text>
+              <View
+                style={[
+                  styles.statusPill,
+                  hasWallPhoto
+                    ? styles.statusPillActive
+                    : {
+                        backgroundColor: colors.surface,
+                        borderColor: colors.border,
+                      },
+                ]}
+              >
+                <View
+                  style={[
+                    styles.statusDot,
+                    {
+                      backgroundColor: hasWallPhoto
+                        ? ACCENT_EMERALD
+                        : colors.mutedText,
+                    },
+                  ]}
+                />
+                <Text
+                  style={[
+                    styles.statusPillText,
+                    {
+                      color: hasWallPhoto ? ACCENT_EMERALD : colors.mutedText,
+                    },
+                  ]}
+                >
+                  {hasWallPhoto ? 'Attivo' : 'Da configurare'}
+                </Text>
+              </View>
+            </View>
+          ) : null}
+        </View>
       </View>
 
+      {/* 3 Stat Cards Row */}
       <View style={styles.statsRow}>
         <View
           style={[
             styles.statCard,
             { backgroundColor: colors.card, borderColor: colors.border },
+            isLight && styles.cardShadowLight,
           ]}
         >
-          <Text style={[styles.statValue, { color: colors.text }]}>{holdCount}</Text>
+          <View
+            style={[
+              styles.statIconBadge,
+              { backgroundColor: `${ACCENT_SKY}1F` },
+            ]}
+          >
+            <WallIcon size={18} color={ACCENT_SKY} />
+          </View>
+          <Text style={[styles.statValue, { color: colors.text }]}>
+            {holdCount}
+          </Text>
           <Text style={[styles.statLabel, { color: colors.mutedText }]}>
-            Prese mappate
+            Prese
           </Text>
         </View>
+
         <View
           style={[
             styles.statCard,
             { backgroundColor: colors.card, borderColor: colors.border },
+            isLight && styles.cardShadowLight,
           ]}
         >
+          <View
+            style={[
+              styles.statIconBadge,
+              { backgroundColor: `${ACCENT_ORANGE}1F` },
+            ]}
+          >
+            <BoulderIcon size={18} color={ACCENT_ORANGE} />
+          </View>
           <Text style={[styles.statValue, { color: colors.text }]}>
             {boulderCount}
           </Text>
-          <Text style={[styles.statLabel, { color: colors.mutedText }]}>Boulder</Text>
+          <Text style={[styles.statLabel, { color: colors.mutedText }]}>
+            Boulder
+          </Text>
         </View>
+
         <View
           style={[
             styles.statCard,
             { backgroundColor: colors.card, borderColor: colors.border },
+            isLight && styles.cardShadowLight,
           ]}
         >
-          <Text style={[styles.statValue, { color: colors.text }]}>{giroCount}</Text>
-          <Text style={[styles.statLabel, { color: colors.mutedText }]}>Giri</Text>
+          <View
+            style={[
+              styles.statIconBadge,
+              { backgroundColor: `${ACCENT_CRIMSON}1F` },
+            ]}
+          >
+            <RockWallIcon size={18} color={ACCENT_CRIMSON} />
+          </View>
+          <Text style={[styles.statValue, { color: colors.text }]}>
+            {giroCount}
+          </Text>
+          <Text style={[styles.statLabel, { color: colors.mutedText }]}>
+            Giri
+          </Text>
         </View>
       </View>
 
+      {/* Full-Width Crimson Pill Primary CTA */}
+      <Pressable
+        disabled={isBusy}
+        onPress={
+          hasWallPhoto
+            ? handleOpenWallMapper
+            : () => handleChangeWallPhoto(WALL_PRIMARY_ID)
+        }
+        accessibilityRole="button"
+        accessibilityLabel={
+          hasWallPhoto ? 'Mappa Prese del Muro' : 'Carica Foto Muro'
+        }
+        accessibilityState={{ disabled: isBusy }}
+        style={({ pressed }) => [
+          styles.primaryCtaButton,
+          {
+            backgroundColor: colors.accentCta,
+            opacity: isBusy ? 0.55 : pressed ? 0.9 : 1,
+            transform: [{ scale: pressed && !isBusy ? 0.985 : 1 }],
+          },
+        ]}
+      >
+        {hasWallPhoto ? (
+          <MapHoldsIcon size={19} color="#FFFFFF" />
+        ) : (
+          <CameraIcon size={19} color="#FFFFFF" />
+        )}
+        <Text style={styles.primaryCtaText}>
+          {hasWallPhoto ? 'Mappa Prese del Muro' : 'Carica Foto Muro'}
+        </Text>
+      </Pressable>
+
+      {/* Busy Banner */}
       {isBusy ? (
         <View
           style={[
             styles.busyBanner,
-            { backgroundColor: colors.surface, borderColor: colors.border },
+            { backgroundColor: colors.card, borderColor: colors.border },
+            isLight && styles.cardShadowLight,
           ]}
         >
-          <ActivityIndicator size="small" color={colors.primary} />
-          <Text style={[styles.busyText, { color: colors.text }]}>{busyLabel}</Text>
+          <ActivityIndicator size="small" color={colors.accentCta} />
+          <Text style={[styles.busyText, { color: colors.text }]}>
+            {busyLabel}
+          </Text>
         </View>
       ) : null}
 
-      <View style={styles.actionsSection}>
+      {/* Grouped Action Card: GESTIONE MURO */}
+      <View style={styles.sectionBlock}>
         <Text style={[styles.sectionTitle, { color: colors.mutedText }]}>
           GESTIONE MURO
         </Text>
-
-        <Pressable
-          disabled={isBusy}
-          onPress={() => handleChangeWallPhoto(WALL_PRIMARY_ID)}
-          style={({ pressed }) => [
-            styles.primaryActionButton,
-            {
-              backgroundColor: colors.primary,
-              opacity: isBusy ? 0.5 : pressed ? 0.88 : 1,
-            },
+        <View
+          style={[
+            styles.groupCardWrapper,
+            { backgroundColor: colors.card, borderColor: colors.border },
+            isLight && styles.cardShadowLight,
           ]}
         >
-          <Text style={styles.primaryActionTitle}>
-            {hasWallPhoto ? 'Cambia Foto Muro Principale' : 'Carica Foto Muro'}
-          </Text>
-          <Text style={styles.primaryActionSubtitle}>
-            Scegli dalla galleria o scatta con la fotocamera
-          </Text>
-        </Pressable>
+          <View style={styles.groupCardInner}>
+            <Pressable
+              disabled={isBusy}
+              onPress={() => handleChangeWallPhoto(WALL_PRIMARY_ID)}
+              accessibilityRole="button"
+              accessibilityLabel={
+                hasWallPhoto ? 'Cambia Foto Muro Principale' : 'Carica Foto Muro'
+              }
+              accessibilityState={{ disabled: isBusy }}
+              style={({ pressed }) => [
+                styles.actionRow,
+                {
+                  backgroundColor:
+                    pressed && !isBusy ? colors.surface : 'transparent',
+                  opacity: isBusy ? 0.45 : 1,
+                },
+              ]}
+            >
+              <View
+                style={[
+                  styles.actionIconBadge,
+                  { backgroundColor: `${ACCENT_SKY}1F` },
+                ]}
+              >
+                <CameraIcon size={19} color={ACCENT_SKY} />
+              </View>
+              <View style={styles.actionTextColumn}>
+                <Text style={[styles.actionTitle, { color: colors.text }]}>
+                  {hasWallPhoto
+                    ? 'Cambia Foto Muro Principale'
+                    : 'Carica Foto Muro'}
+                </Text>
+                <Text
+                  style={[styles.actionSubtitle, { color: colors.mutedText }]}
+                >
+                  Scegli dalla galleria o scatta con la fotocamera
+                </Text>
+              </View>
+              <ChevronRightIcon size={18} color={colors.mutedText} />
+            </Pressable>
 
-        <Pressable
-          disabled={isBusy}
-          onPress={() => handleChangeWallPhoto(WALL_SECONDARY_ID)}
-          style={({ pressed }) => [
-            styles.actionButton,
-            {
-              backgroundColor: colors.card,
-              borderColor: colors.border,
-              opacity: isBusy ? 0.45 : pressed ? 0.8 : 1,
-            },
-          ]}
-        >
-          <Text style={[styles.actionTitle, { color: colors.text }]}>
-            {secondaryWall?.imageUri
-              ? 'Cambia Foto Muro Secondario (a destra)'
-              : 'Aggiungi Muro Secondario (a destra)'}
-          </Text>
-          <Text style={[styles.actionSubtitle, { color: colors.mutedText }]}>
-            {secondaryWall?.imageUri
-              ? `${secondaryWall.imageWidth} × ${secondaryWall.imageHeight} px · Visibile in creazione e se usato`
-              : 'Pannello laterale affiancato a destra del muro principale'}
-          </Text>
-        </Pressable>
+            <View
+              style={[styles.rowDivider, { backgroundColor: colors.divider }]}
+            />
 
-        {secondaryWall?.imageUri ? (
-          <Pressable
-            disabled={isBusy}
-            onPress={handleRemoveSecondaryWall}
-            style={({ pressed }) => [
-              styles.actionButton,
-              {
-                backgroundColor: colors.card,
-                borderColor: colors.danger,
-                opacity: isBusy ? 0.45 : pressed ? 0.8 : 1,
-              },
-            ]}
-          >
-            <Text style={[styles.actionTitle, { color: colors.danger }]}>
-              Rimuovi Muro Secondario
-            </Text>
-            <Text style={[styles.actionSubtitle, { color: colors.mutedText }]}>
-              Elimina solo il pannello laterale destro
-            </Text>
-          </Pressable>
-        ) : null}
+            <Pressable
+              disabled={isBusy}
+              onPress={() => handleChangeWallPhoto(WALL_SECONDARY_ID)}
+              accessibilityRole="button"
+              accessibilityLabel={
+                hasSecondaryWall
+                  ? 'Cambia Foto Muro Secondario'
+                  : 'Aggiungi Muro Secondario'
+              }
+              accessibilityState={{ disabled: isBusy }}
+              style={({ pressed }) => [
+                styles.actionRow,
+                {
+                  backgroundColor:
+                    pressed && !isBusy ? colors.surface : 'transparent',
+                  opacity: isBusy ? 0.45 : 1,
+                },
+              ]}
+            >
+              <View
+                style={[
+                  styles.actionIconBadge,
+                  { backgroundColor: `${ACCENT_ORANGE}1F` },
+                ]}
+              >
+                <WallIcon size={19} color={ACCENT_ORANGE} />
+              </View>
+              <View style={styles.actionTextColumn}>
+                <Text style={[styles.actionTitle, { color: colors.text }]}>
+                  {hasSecondaryWall
+                    ? 'Cambia Foto Muro Secondario'
+                    : 'Aggiungi Muro Secondario'}
+                </Text>
+                <Text
+                  style={[styles.actionSubtitle, { color: colors.mutedText }]}
+                >
+                  {hasSecondaryWall && secondaryWall
+                    ? `${secondaryWall.imageWidth} × ${secondaryWall.imageHeight} px · Visibile in creazione e se usato`
+                    : 'Pannello laterale affiancato a destra del muro principale'}
+                </Text>
+              </View>
+              <ChevronRightIcon size={18} color={colors.mutedText} />
+            </Pressable>
 
-        <Pressable
-          disabled={isBusy || !hasWallPhoto}
-          onPress={handleOpenWallMapper}
-          style={({ pressed }) => [
-            styles.actionButton,
-            {
-              backgroundColor: colors.card,
-              borderColor: colors.border,
-              opacity: isBusy || !hasWallPhoto ? 0.45 : pressed ? 0.8 : 1,
-            },
-          ]}
-        >
-          <Text style={[styles.actionTitle, { color: colors.text }]}>
-            Mappa Prese del Muro
-          </Text>
-          <Text style={[styles.actionSubtitle, { color: colors.mutedText }]}>
-            {hasWallPhoto
-              ? 'Segna cerchi o contorni lasso riutilizzabili su tutti i blocchi'
-              : 'Disponibile dopo aver caricato una foto del muro'}
-          </Text>
-        </Pressable>
+            {hasSecondaryWall ? (
+              <>
+                <View
+                  style={[
+                    styles.rowDivider,
+                    { backgroundColor: colors.divider },
+                  ]}
+                />
+                <Pressable
+                  disabled={isBusy}
+                  onPress={handleRemoveSecondaryWall}
+                  accessibilityRole="button"
+                  accessibilityLabel="Rimuovi Muro Secondario"
+                  accessibilityState={{ disabled: isBusy }}
+                  style={({ pressed }) => [
+                    styles.actionRow,
+                    {
+                      backgroundColor:
+                        pressed && !isBusy ? colors.surface : 'transparent',
+                      opacity: isBusy ? 0.45 : 1,
+                    },
+                  ]}
+                >
+                  <View
+                    style={[
+                      styles.actionIconBadge,
+                      { backgroundColor: dangerTint },
+                    ]}
+                  >
+                    <TrashIcon size={19} color={colors.danger} />
+                  </View>
+                  <View style={styles.actionTextColumn}>
+                    <Text style={[styles.actionTitle, { color: colors.danger }]}>
+                      Rimuovi Muro Secondario
+                    </Text>
+                    <Text
+                      style={[
+                        styles.actionSubtitle,
+                        { color: colors.mutedText },
+                      ]}
+                    >
+                      Elimina solo il pannello laterale destro
+                    </Text>
+                  </View>
+                  <ChevronRightIcon size={18} color={colors.mutedText} />
+                </Pressable>
+              </>
+            ) : null}
+          </View>
+        </View>
       </View>
 
-      <View style={styles.actionsSection}>
+      {/* Grouped Action Card: BACKUP OFFLINE */}
+      <View style={styles.sectionBlock}>
         <Text style={[styles.sectionTitle, { color: colors.mutedText }]}>
           BACKUP OFFLINE
         </Text>
-
-        <Pressable
-          disabled={isBusy}
-          onPress={() => {
-            void handleExportBackup();
-          }}
-          style={({ pressed }) => [
-            styles.actionButton,
-            {
-              backgroundColor: colors.card,
-              borderColor: colors.border,
-              opacity: isBusy ? 0.5 : pressed ? 0.8 : 1,
-            },
+        <View
+          style={[
+            styles.groupCardWrapper,
+            { backgroundColor: colors.card, borderColor: colors.border },
+            isLight && styles.cardShadowLight,
           ]}
         >
-          <Text style={[styles.actionTitle, { color: colors.text }]}>
-            Esporta Backup Completo (.json)
-          </Text>
-          <Text style={[styles.actionSubtitle, { color: colors.mutedText }]}>
-            Include foto muro, prese mappate, boulder e giri
-          </Text>
-        </Pressable>
+          <View style={styles.groupCardInner}>
+            <Pressable
+              disabled={isBusy}
+              onPress={() => {
+                void handleExportBackup();
+              }}
+              accessibilityRole="button"
+              accessibilityLabel="Esporta Backup Completo (.json)"
+              accessibilityState={{ disabled: isBusy }}
+              style={({ pressed }) => [
+                styles.actionRow,
+                {
+                  backgroundColor:
+                    pressed && !isBusy ? colors.surface : 'transparent',
+                  opacity: isBusy ? 0.45 : 1,
+                },
+              ]}
+            >
+              <View
+                style={[
+                  styles.actionIconBadge,
+                  { backgroundColor: `${ACCENT_EMERALD}1F` },
+                ]}
+              >
+                <UploadIcon size={19} color={ACCENT_EMERALD} />
+              </View>
+              <View style={styles.actionTextColumn}>
+                <Text style={[styles.actionTitle, { color: colors.text }]}>
+                  Esporta Backup Completo (.json)
+                </Text>
+                <Text
+                  style={[styles.actionSubtitle, { color: colors.mutedText }]}
+                >
+                  Include foto muro, prese mappate, boulder e giri
+                </Text>
+              </View>
+              <ChevronRightIcon size={18} color={colors.mutedText} />
+            </Pressable>
 
-        <Pressable
-          disabled={isBusy}
-          onPress={handleImportBackup}
-          style={({ pressed }) => [
-            styles.actionButton,
-            {
-              backgroundColor: colors.card,
-              borderColor: colors.border,
-              opacity: isBusy ? 0.5 : pressed ? 0.8 : 1,
-            },
-          ]}
-        >
-          <Text style={[styles.actionTitle, { color: colors.text }]}>
-            Importa Backup (.json)
-          </Text>
-          <Text style={[styles.actionSubtitle, { color: colors.mutedText }]}>
-            Ripristina un file di backup esportato in precedenza
-          </Text>
-        </Pressable>
+            <View
+              style={[styles.rowDivider, { backgroundColor: colors.divider }]}
+            />
+
+            <Pressable
+              disabled={isBusy}
+              onPress={handleImportBackup}
+              accessibilityRole="button"
+              accessibilityLabel="Importa Backup (.json)"
+              accessibilityState={{ disabled: isBusy }}
+              style={({ pressed }) => [
+                styles.actionRow,
+                {
+                  backgroundColor:
+                    pressed && !isBusy ? colors.surface : 'transparent',
+                  opacity: isBusy ? 0.45 : 1,
+                },
+              ]}
+            >
+              <View
+                style={[
+                  styles.actionIconBadge,
+                  { backgroundColor: `${ACCENT_SKY}1F` },
+                ]}
+              >
+                <DownloadIcon size={19} color={ACCENT_SKY} />
+              </View>
+              <View style={styles.actionTextColumn}>
+                <Text style={[styles.actionTitle, { color: colors.text }]}>
+                  Importa Backup (.json)
+                </Text>
+                <Text
+                  style={[styles.actionSubtitle, { color: colors.mutedText }]}
+                >
+                  Ripristina un file di backup esportato in precedenza
+                </Text>
+              </View>
+              <ChevronRightIcon size={18} color={colors.mutedText} />
+            </Pressable>
+          </View>
+        </View>
       </View>
     </ScrollView>
   );
@@ -527,52 +808,140 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   content: {
-    padding: 16,
+    paddingHorizontal: 16,
+    paddingTop: 12,
     paddingBottom: 36,
     gap: 16,
   },
-  previewCard: {
-    borderRadius: 16,
+  cardShadowLight: {
+    shadowColor: '#0F172A',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.06,
+    shadowRadius: 8,
+    elevation: 2,
+  },
+  heroCardWrapper: {
+    borderRadius: 18,
     borderWidth: 1,
+  },
+  heroCardInner: {
+    borderRadius: 17,
     overflow: 'hidden',
+  },
+  previewMediaContainer: {
+    width: '100%',
+    height: 220,
+    backgroundColor: '#0F1218',
+    position: 'relative',
   },
   previewImage: {
     width: '100%',
-    height: 240,
-    backgroundColor: '#000000',
+    height: '100%',
   },
-  previewPlaceholder: {
-    height: 200,
-    paddingHorizontal: 24,
+  overlayBadgeRow: {
+    position: 'absolute',
+    right: 10,
+    bottom: 10,
+    flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
     gap: 6,
   },
-  emptyPreviewTitle: {
-    fontSize: 17,
+  overlayResolutionPill: {
+    backgroundColor: 'rgba(15, 18, 24, 0.78)',
+    borderColor: 'rgba(255, 255, 255, 0.16)',
+    borderWidth: 1,
+    borderRadius: 999,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+  },
+  overlaySecondaryPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: 'rgba(15, 18, 24, 0.78)',
+    borderColor: 'rgba(16, 185, 129, 0.45)',
+    borderWidth: 1,
+    borderRadius: 999,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+  },
+  overlayStatusDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+  },
+  overlayPillText: {
+    color: '#F8FAFC',
+    fontSize: 11,
     fontWeight: '700',
+  },
+  previewLoadingContainer: {
+    height: 220,
+    backgroundColor: '#0F1218',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  previewEmptyContainer: {
+    height: 220,
+    paddingHorizontal: 28,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+  },
+  emptyIconCircle: {
+    width: 52,
+    height: 52,
+    borderRadius: 26,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 2,
+  },
+  emptyPreviewTitle: {
+    fontSize: 16,
+    fontWeight: '800',
     textAlign: 'center',
   },
   emptyPreviewSubtitle: {
     fontSize: 13,
-    lineHeight: 19,
+    lineHeight: 18,
     textAlign: 'center',
   },
   previewFooter: {
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    borderTopWidth: 1,
+    paddingHorizontal: 16,
+    paddingVertical: 13,
+    borderTopWidth: StyleSheet.hairlineWidth,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: 10,
   },
   wallName: {
-    fontSize: 15,
-    fontWeight: '700',
+    fontSize: 16,
+    fontWeight: '800',
+    flexShrink: 1,
   },
-  wallDimensions: {
+  statusPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  statusPillActive: {
+    backgroundColor: 'rgba(16, 185, 129, 0.14)',
+    borderColor: 'rgba(16, 185, 129, 0.32)',
+  },
+  statusDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 3.5,
+  },
+  statusPillText: {
     fontSize: 12,
-    fontWeight: '500',
+    fontWeight: '700',
   },
   statsRow: {
     flexDirection: 'row',
@@ -580,72 +949,104 @@ const styles = StyleSheet.create({
   },
   statCard: {
     flex: 1,
-    borderRadius: 12,
+    borderRadius: 16,
     borderWidth: 1,
-    paddingVertical: 12,
-    paddingHorizontal: 8,
+    paddingVertical: 14,
+    paddingHorizontal: 10,
     alignItems: 'center',
-    gap: 2,
+    gap: 6,
+  },
+  statIconBadge: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   statValue: {
     fontSize: 22,
     fontWeight: '800',
+    letterSpacing: -0.4,
   },
   statLabel: {
     fontSize: 12,
     fontWeight: '600',
     textAlign: 'center',
   },
+  primaryCtaButton: {
+    height: 48,
+    borderRadius: 24,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingHorizontal: 20,
+  },
+  primaryCtaText: {
+    color: '#FFFFFF',
+    fontSize: 15,
+    fontWeight: '700',
+  },
   busyBanner: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
     paddingHorizontal: 14,
-    paddingVertical: 10,
-    borderRadius: 12,
+    paddingVertical: 12,
+    borderRadius: 14,
     borderWidth: 1,
   },
   busyText: {
     fontSize: 14,
     fontWeight: '600',
+    flex: 1,
   },
-  actionsSection: {
-    gap: 10,
+  sectionBlock: {
+    gap: 8,
   },
   sectionTitle: {
     fontSize: 12,
     fontWeight: '700',
-    letterSpacing: 0.6,
-    marginLeft: 2,
+    letterSpacing: 0.7,
+    marginLeft: 4,
   },
-  primaryActionButton: {
-    borderRadius: 14,
-    paddingHorizontal: 16,
-    paddingVertical: 14,
-    gap: 3,
-  },
-  primaryActionTitle: {
-    color: '#FFFFFF',
-    fontSize: 16,
-    fontWeight: '700',
-  },
-  primaryActionSubtitle: {
-    color: 'rgba(255,255,255,0.88)',
-    fontSize: 13,
-  },
-  actionButton: {
-    borderRadius: 14,
+  groupCardWrapper: {
+    borderRadius: 16,
     borderWidth: 1,
-    paddingHorizontal: 16,
-    paddingVertical: 14,
-    gap: 3,
+  },
+  groupCardInner: {
+    borderRadius: 15,
+    overflow: 'hidden',
+  },
+  actionRow: {
+    minHeight: 60,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  actionIconBadge: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  actionTextColumn: {
+    flex: 1,
+    gap: 2,
   },
   actionTitle: {
     fontSize: 15,
     fontWeight: '700',
   },
   actionSubtitle: {
-    fontSize: 13,
-    lineHeight: 18,
+    fontSize: 12,
+    lineHeight: 16,
+  },
+  rowDivider: {
+    height: StyleSheet.hairlineWidth,
+    marginLeft: 64,
   },
 });

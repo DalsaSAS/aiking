@@ -7,12 +7,13 @@ import {
   Platform,
   Pressable,
   ScrollView,
+  StatusBar,
   StyleSheet,
   Text,
   TextInput,
   View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { StepRuleForm } from '@/components/step-rule-editor-modal';
@@ -32,7 +33,8 @@ import {
   listHolds,
   saveRouteWithSteps,
 } from '@/db/repository';
-import { HOLD_ROLE_COLORS, useThemeColors } from '@/theme';
+import { ChevronLeftIcon } from '@/screens/shared/icons';
+import { HOLD_ROLE_COLORS } from '@/theme';
 import type {
   FontGrade,
   FootRule,
@@ -45,7 +47,7 @@ import type {
   StepRole,
   Wall,
 } from '@/types/climbing';
-import { FONT_GRADES } from '@/utils/font-grades';
+import { FONT_GRADES, getGradeRangeColor } from '@/utils/font-grades';
 
 interface StepDraft {
   isNew: boolean;
@@ -75,7 +77,7 @@ function sortSteps(list: readonly RouteStep[]): RouteStep[] {
 }
 
 export function RouteEditorScreen() {
-  const colors = useThemeColors();
+  const insets = useSafeAreaInsets();
   const router = useRouter();
   const params = useLocalSearchParams<{ id?: string; type?: string }>();
 
@@ -469,85 +471,94 @@ export function RouteEditorScreen() {
       ? 'Nuovo Giro'
       : 'Nuovo Boulder';
 
+  const gradeColor = getGradeRangeColor(gradeFont, secondaryGradeFont);
+
   return (
-    <SafeAreaView
-      edges={['top', 'bottom']}
-      style={[styles.container, { backgroundColor: colors.background }]}
-    >
+    <View style={[styles.container, { backgroundColor: '#181B22' }]}>
+      <StatusBar barStyle="light-content" />
+
       <View
         style={[
-          styles.header,
-          { backgroundColor: colors.card, borderBottomColor: colors.border },
+          styles.topBar,
+          {
+            backgroundColor: gradeColor,
+            paddingTop: insets.top,
+          },
         ]}
       >
-        <Pressable onPress={handleCancel} hitSlop={8} style={styles.headerAction}>
-          <Text style={[styles.cancelText, { color: colors.mutedText }]}>
-            Annulla
-          </Text>
-        </Pressable>
+        <View style={styles.topBarInner}>
+          <Pressable
+            onPress={handleCancel}
+            hitSlop={8}
+            accessibilityRole="button"
+            accessibilityLabel="Annulla"
+            style={({ pressed }) => [
+              styles.headerAction,
+              pressed && styles.pressed,
+            ]}
+          >
+            <ChevronLeftIcon size={22} color="#FFFFFF" />
+            <Text style={styles.cancelText}>Annulla</Text>
+          </Pressable>
 
-        <Text numberOfLines={1} style={[styles.headerTitle, { color: colors.text }]}>
-          {titleText}
-        </Text>
-
-        <Pressable
-          disabled={saving || loading}
-          onPress={() => {
-            void handleSaveRoute();
-          }}
-          hitSlop={8}
-          style={[
-            styles.savePill,
-            {
-              backgroundColor: colors.primary,
-              opacity: saving || loading ? 0.5 : 1,
-            },
-          ]}
-        >
-          <Text style={styles.savePillText}>
-            {saving ? 'Salvo...' : 'Salva'}
+          <Text numberOfLines={1} style={styles.headerTitle}>
+            {titleText}
           </Text>
-        </Pressable>
+
+          <Pressable
+            disabled={saving || loading}
+            onPress={() => {
+              void handleSaveRoute();
+            }}
+            hitSlop={8}
+            accessibilityRole="button"
+            accessibilityLabel="Salva tracciato"
+            style={({ pressed }) => [
+              styles.savePill,
+              (saving || loading) && styles.savePillDisabled,
+              pressed && !saving && !loading && styles.pressed,
+            ]}
+          >
+            <Text style={styles.savePillText}>
+              {saving ? 'Salvo...' : 'Salva'}
+            </Text>
+          </Pressable>
+        </View>
       </View>
 
       {loading ? (
         <View style={styles.centerState}>
-          <ActivityIndicator size="large" color={colors.primary} />
+          <ActivityIndicator size="large" color={gradeColor} />
         </View>
       ) : !wall || !wall.imageUri ? (
         <View style={styles.centerState}>
-          <Text style={[styles.emptyText, { color: colors.text }]}>
+          <Text style={styles.emptyText}>
             Carica prima una foto del muro in Muro & Backup.
           </Text>
           <Pressable
             onPress={() => router.back()}
-            style={[styles.savePill, { backgroundColor: colors.primary }]}
+            hitSlop={8}
+            accessibilityRole="button"
+            accessibilityLabel="Torna indietro"
+            style={({ pressed }) => [
+              styles.emptyBackPill,
+              { backgroundColor: gradeColor },
+              pressed && styles.pressed,
+            ]}
           >
             <Text style={styles.savePillText}>Indietro</Text>
           </Pressable>
         </View>
       ) : (
         <>
-          <View
-            style={[
-              styles.metaCard,
-              { backgroundColor: colors.card, borderBottomColor: colors.border },
-            ]}
-          >
+          <View style={styles.metaCard}>
             <View style={styles.metaTopRow}>
               <TextInput
                 value={name}
                 onChangeText={setName}
                 placeholder="Nome tracciato (es. Strapiombo 1)"
-                placeholderTextColor={colors.mutedText}
-                style={[
-                  styles.nameInput,
-                  {
-                    color: colors.text,
-                    backgroundColor: colors.surface,
-                    borderColor: colors.border,
-                  },
-                ]}
+                placeholderTextColor="#8E95A9"
+                style={styles.nameInput}
               />
 
               <Pressable
@@ -555,9 +566,13 @@ export function RouteEditorScreen() {
                   setGradeModalTarget('primary');
                   setGradeModalVisible(true);
                 }}
-                style={[
+                hitSlop={4}
+                accessibilityRole="button"
+                accessibilityLabel={`Grado ${gradeFont}, tocca per cambiare`}
+                style={({ pressed }) => [
                   styles.gradeSelector,
-                  { backgroundColor: colors.primary },
+                  { backgroundColor: gradeColor },
+                  pressed && styles.pressed,
                 ]}
               >
                 <Text style={styles.gradeSelectorText}>{gradeFont} ▾</Text>
@@ -569,23 +584,29 @@ export function RouteEditorScreen() {
                     setGradeModalTarget('secondary');
                     setGradeModalVisible(true);
                   }}
-                  style={[
+                  hitSlop={4}
+                  accessibilityRole="button"
+                  accessibilityLabel={
+                    secondaryGradeFont
+                      ? `Secondo grado ${secondaryGradeFont}, tocca per cambiare`
+                      : 'Aggiungi secondo grado'
+                  }
+                  style={({ pressed }) => [
                     styles.gradeSelector,
-                    {
-                      backgroundColor: secondaryGradeFont
-                        ? colors.primary
-                        : colors.surface,
-                      borderWidth: secondaryGradeFont ? 0 : 1,
-                      borderColor: colors.border,
-                    },
+                    secondaryGradeFont
+                      ? {
+                          backgroundColor:
+                            getGradeRangeColor(secondaryGradeFont),
+                        }
+                      : styles.secondaryGradeEmpty,
+                    pressed && styles.pressed,
                   ]}
                 >
                   <Text
                     style={[
-                      styles.gradeSelectorText,
-                      {
-                        color: secondaryGradeFont ? '#FFFFFF' : colors.text,
-                      },
+                      secondaryGradeFont
+                        ? styles.gradeSelectorText
+                        : styles.secondaryGradeEmptyText,
                     ]}
                   >
                     {secondaryGradeFont ? `${secondaryGradeFont} ▾` : '+2°'}
@@ -595,12 +616,19 @@ export function RouteEditorScreen() {
 
               <Pressable
                 onPress={() => setMetadataExpanded((prev) => !prev)}
-                style={[
+                hitSlop={4}
+                accessibilityRole="button"
+                accessibilityLabel={
+                  metadataExpanded
+                    ? 'Nascondi dettagli tracciato'
+                    : 'Mostra dettagli tracciato'
+                }
+                style={({ pressed }) => [
                   styles.collapseButton,
-                  { backgroundColor: colors.surface, borderColor: colors.border },
+                  pressed && styles.pressed,
                 ]}
               >
-                <Text style={[styles.collapseButtonText, { color: colors.text }]}>
+                <Text style={styles.collapseButtonText}>
                   {metadataExpanded ? '▲' : '▼'}
                 </Text>
               </Pressable>
@@ -609,9 +637,7 @@ export function RouteEditorScreen() {
             {metadataExpanded ? (
               <View style={styles.metaDetails}>
                 <View style={styles.metaRow}>
-                  <Text style={[styles.metaLabel, { color: colors.mutedText }]}>
-                    Tipo
-                  </Text>
+                  <Text style={styles.metaLabel}>Tipo</Text>
                   <View style={styles.pillRow}>
                     {(['boulder', 'giro'] as const).map((t) => {
                       const active = routeType === t;
@@ -619,22 +645,26 @@ export function RouteEditorScreen() {
                         <Pressable
                           key={t}
                           onPress={() => handleChangeType(t)}
-                          style={[
+                          hitSlop={4}
+                          accessibilityRole="button"
+                          accessibilityState={{ selected: active }}
+                          style={({ pressed }) => [
                             styles.smallChip,
-                            {
-                              backgroundColor: active
-                                ? colors.primary
-                                : colors.surface,
-                              borderColor: active
-                                ? colors.primary
-                                : colors.border,
-                            },
+                            active
+                              ? {
+                                  backgroundColor: gradeColor,
+                                  borderColor: gradeColor,
+                                }
+                              : styles.smallChipIdle,
+                            pressed && styles.pressed,
                           ]}
                         >
                           <Text
                             style={[
                               styles.smallChipText,
-                              { color: active ? '#FFFFFF' : colors.text },
+                              active
+                                ? styles.smallChipTextActive
+                                : styles.smallChipTextIdle,
                             ]}
                           >
                             {ROUTE_TYPE_LABELS[t]}
@@ -646,9 +676,7 @@ export function RouteEditorScreen() {
                 </View>
 
                 <View style={styles.metaRow}>
-                  <Text style={[styles.metaLabel, { color: colors.mutedText }]}>
-                    Piedi
-                  </Text>
+                  <Text style={styles.metaLabel}>Piedi</Text>
                   <ScrollView
                     horizontal
                     showsHorizontalScrollIndicator={false}
@@ -664,22 +692,26 @@ export function RouteEditorScreen() {
                             setFootRuleTouched(true);
                             void Haptics.selectionAsync();
                           }}
-                          style={[
+                          hitSlop={4}
+                          accessibilityRole="button"
+                          accessibilityState={{ selected: active }}
+                          style={({ pressed }) => [
                             styles.smallChip,
-                            {
-                              backgroundColor: active
-                                ? colors.primary
-                                : colors.surface,
-                              borderColor: active
-                                ? colors.primary
-                                : colors.border,
-                            },
+                            active
+                              ? {
+                                  backgroundColor: gradeColor,
+                                  borderColor: gradeColor,
+                                }
+                              : styles.smallChipIdle,
+                            pressed && styles.pressed,
                           ]}
                         >
                           <Text
                             style={[
                               styles.smallChipText,
-                              { color: active ? '#FFFFFF' : colors.text },
+                              active
+                                ? styles.smallChipTextActive
+                                : styles.smallChipTextIdle,
                             ]}
                           >
                             {FOOT_RULE_LABELS[rule]}
@@ -694,41 +726,23 @@ export function RouteEditorScreen() {
                   value={setterName}
                   onChangeText={setSetterName}
                   placeholder="Tracciatore (opzionale, es. Lorenzo)"
-                  placeholderTextColor={colors.mutedText}
+                  placeholderTextColor="#8E95A9"
                   maxLength={60}
-                  style={[
-                    styles.notesInput,
-                    {
-                      color: colors.text,
-                      backgroundColor: colors.surface,
-                      borderColor: colors.border,
-                    },
-                  ]}
+                  style={styles.notesInput}
                 />
 
                 <View style={styles.commentsField}>
-                  <Text
-                    style={[styles.commentsLabel, { color: colors.mutedText }]}
-                  >
-                    Commenti / Note
-                  </Text>
+                  <Text style={styles.commentsLabel}>Commenti / Note</Text>
                   <TextInput
                     value={notes}
                     onChangeText={setNotes}
                     placeholder="Commenti / Note (opzionale, es. partenza seduto, beta...)"
-                    placeholderTextColor={colors.mutedText}
+                    placeholderTextColor="#8E95A9"
                     multiline
                     numberOfLines={3}
                     textAlignVertical="top"
                     maxLength={500}
-                    style={[
-                      styles.commentsTextarea,
-                      {
-                        color: colors.text,
-                        backgroundColor: colors.surface,
-                        borderColor: colors.border,
-                      },
-                    ]}
+                    style={styles.commentsTextarea}
                   />
                 </View>
               </View>
@@ -754,7 +768,7 @@ export function RouteEditorScreen() {
           <View
             style={[
               styles.bottomPanel,
-              { backgroundColor: colors.card, borderTopColor: colors.border },
+              { paddingBottom: Math.max(12, insets.bottom + 4) },
             ]}
           >
             <View style={styles.toolSwitchRow}>
@@ -773,19 +787,27 @@ export function RouteEditorScreen() {
                       setTool(item.id);
                       void Haptics.selectionAsync();
                     }}
-                    style={[
+                    hitSlop={4}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: active }}
+                    style={({ pressed }) => [
                       styles.toolButton,
-                      {
-                        backgroundColor: active ? colors.primary : colors.surface,
-                        borderColor: active ? colors.primary : colors.border,
-                      },
+                      active
+                        ? {
+                            backgroundColor: gradeColor,
+                            borderColor: gradeColor,
+                          }
+                        : styles.toolButtonIdle,
+                      pressed && styles.pressed,
                     ]}
                   >
                     <Text
                       numberOfLines={1}
                       style={[
                         styles.toolButtonText,
-                        { color: active ? '#FFFFFF' : colors.text },
+                        active
+                          ? styles.toolButtonTextActive
+                          : styles.toolButtonTextIdle,
                       ]}
                     >
                       {item.label}
@@ -796,12 +818,16 @@ export function RouteEditorScreen() {
             </View>
 
             <View style={styles.stepsHeaderRow}>
-              <Text style={[styles.stepsTitle, { color: colors.text }]}>
+              <Text style={styles.stepsTitle}>
                 Sequenza passaggi ({steps.length})
               </Text>
               {steps.length > 0 ? (
-                <Pressable onPress={() => setStepsExpanded((prev) => !prev)}>
-                  <Text style={[styles.stepsToggle, { color: colors.primary }]}>
+                <Pressable
+                  onPress={() => setStepsExpanded((prev) => !prev)}
+                  hitSlop={10}
+                  accessibilityRole="button"
+                >
+                  <Text style={[styles.stepsToggle, { color: gradeColor }]}>
                     {stepsExpanded ? 'Riduci' : 'Espandi'}
                   </Text>
                 </Pressable>
@@ -809,7 +835,7 @@ export function RouteEditorScreen() {
             </View>
 
             {steps.length === 0 ? (
-              <Text style={[styles.noStepsText, { color: colors.mutedText }]}>
+              <Text style={styles.noStepsText}>
                 {holds.length > 0
                   ? 'Tocca una presa mappata o disegna a mano libera per aggiungere il passo #1.'
                   : 'Usa Disegno Libero per tracciare il primo passaggio sulla foto.'}
@@ -821,6 +847,10 @@ export function RouteEditorScreen() {
               >
                 {steps.map((step) => {
                   const roleColor = HOLD_ROLE_COLORS[step.role];
+                  const roleBadgeTextColor =
+                    step.role === 'finish' || step.role === 'foot_only'
+                      ? '#FFFFFF'
+                      : '#0B0F17';
                   const limbTag = STEP_LIMB_TAGS[step.limb];
                   const matchSymbol = MATCH_RULE_SYMBOLS[step.matchRule];
                   const isSelected =
@@ -830,14 +860,12 @@ export function RouteEditorScreen() {
                     <Pressable
                       key={step.id}
                       onPress={() => openEditDraftForStep(step)}
-                      style={[
+                      style={({ pressed }) => [
                         styles.stepRow,
                         {
-                          backgroundColor: isSelected
-                            ? colors.surface
-                            : colors.background,
-                          borderColor: isSelected ? colors.primary : colors.border,
+                          borderColor: isSelected ? gradeColor : '#363E50',
                         },
+                        pressed && styles.pressed,
                       ]}
                     >
                       <View
@@ -846,7 +874,12 @@ export function RouteEditorScreen() {
                           { backgroundColor: roleColor },
                         ]}
                       >
-                        <Text style={styles.stepOrderText}>
+                        <Text
+                          style={[
+                            styles.stepOrderText,
+                            { color: roleBadgeTextColor },
+                          ]}
+                        >
                           {step.role === 'finish' && step.topGrade
                             ? step.topGrade
                             : step.stepOrder > 0
@@ -858,7 +891,7 @@ export function RouteEditorScreen() {
                       <View style={styles.stepInfo}>
                         <Text
                           numberOfLines={1}
-                          style={[styles.stepPrimaryText, { color: colors.text }]}
+                          style={styles.stepPrimaryText}
                         >
                           {STEP_ROLE_LABELS[step.role]}
                           {limbTag ? ` · ${limbTag}` : ''}
@@ -868,14 +901,14 @@ export function RouteEditorScreen() {
                         {step.note ? (
                           <Text
                             numberOfLines={1}
-                            style={[styles.stepNoteText, { color: colors.mutedText }]}
+                            style={styles.stepNoteText}
                           >
                             {step.note}
                           </Text>
                         ) : null}
                       </View>
 
-                      <Text style={[styles.editLinkText, { color: colors.primary }]}>
+                      <Text style={[styles.editLinkText, { color: gradeColor }]}>
                         Modifica
                       </Text>
                     </Pressable>
@@ -897,14 +930,8 @@ export function RouteEditorScreen() {
           style={styles.modalBackdrop}
           onPress={() => setGradeModalVisible(false)}
         >
-          <Pressable
-            style={[
-              styles.gradeModalCard,
-              { backgroundColor: colors.card, borderColor: colors.border },
-            ]}
-            onPress={() => {}}
-          >
-            <Text style={[styles.modalTitle, { color: colors.text }]}>
+          <Pressable style={styles.gradeModalCard} onPress={() => {}}>
+            <Text style={styles.modalTitle}>
               {gradeModalTarget === 'secondary'
                 ? 'Seleziona 2° Grado Font'
                 : 'Seleziona Grado Font'}
@@ -916,18 +943,12 @@ export function RouteEditorScreen() {
                   setGradeModalVisible(false);
                   void Haptics.selectionAsync();
                 }}
-                style={[
-                  styles.choiceSecondaryButton,
-                  {
-                    backgroundColor: colors.surface,
-                    borderColor: colors.border,
-                    marginBottom: 8,
-                  },
+                style={({ pressed }) => [
+                  styles.removeGradeButton,
+                  pressed && styles.pressed,
                 ]}
               >
-                <Text style={[styles.choiceSecondaryText, { color: colors.danger }]}>
-                  Rimuovi 2° grado
-                </Text>
+                <Text style={styles.removeGradeText}>Rimuovi 2° grado</Text>
               </Pressable>
             ) : null}
             <View style={styles.gradeGrid}>
@@ -936,6 +957,7 @@ export function RouteEditorScreen() {
                   gradeModalTarget === 'secondary'
                     ? secondaryGradeFont === grade
                     : gradeFont === grade;
+                const itemColor = getGradeRangeColor(grade);
                 return (
                   <Pressable
                     key={grade}
@@ -950,18 +972,28 @@ export function RouteEditorScreen() {
                       setGradeModalVisible(false);
                       void Haptics.selectionAsync();
                     }}
-                    style={[
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: active }}
+                    style={({ pressed }) => [
                       styles.gradeGridItem,
-                      {
-                        backgroundColor: active ? colors.primary : colors.surface,
-                        borderColor: active ? colors.primary : colors.border,
-                      },
+                      active
+                        ? {
+                            backgroundColor: itemColor,
+                            borderColor: itemColor,
+                          }
+                        : {
+                            backgroundColor: '#242934',
+                            borderColor: `${itemColor}66`,
+                          },
+                      pressed && styles.pressed,
                     ]}
                   >
                     <Text
                       style={[
                         styles.gradeGridText,
-                        { color: active ? '#FFFFFF' : colors.text },
+                        active
+                          ? styles.gradeGridTextActive
+                          : styles.gradeGridTextIdle,
                       ]}
                     >
                       {grade}
@@ -984,17 +1016,9 @@ export function RouteEditorScreen() {
           style={styles.modalBackdrop}
           onPress={() => setReuseHoldChoice(null)}
         >
-          <Pressable
-            style={[
-              styles.choiceModalCard,
-              { backgroundColor: colors.card, borderColor: colors.border },
-            ]}
-            onPress={() => {}}
-          >
-            <Text style={[styles.modalTitle, { color: colors.text }]}>
-              Presa già assegnata
-            </Text>
-            <Text style={[styles.modalSubtitle, { color: colors.mutedText }]}>
+          <Pressable style={styles.choiceModalCard} onPress={() => {}}>
+            <Text style={styles.modalTitle}>Presa già assegnata</Text>
+            <Text style={styles.modalSubtitle}>
               Puoi aggiungere un nuovo passaggio su questa presa oppure modificarne uno esistente.
             </Text>
 
@@ -1006,9 +1030,10 @@ export function RouteEditorScreen() {
                   openNewDraftForHold(hold);
                 }
               }}
-              style={[
+              style={({ pressed }) => [
                 styles.choicePrimaryButton,
-                { backgroundColor: colors.primary },
+                { backgroundColor: gradeColor },
+                pressed && styles.pressed,
               ]}
             >
               <Text style={styles.choicePrimaryButtonText}>
@@ -1023,12 +1048,12 @@ export function RouteEditorScreen() {
                   setReuseHoldChoice(null);
                   openEditDraftForStep(step);
                 }}
-                style={[
+                style={({ pressed }) => [
                   styles.choiceSecondaryButton,
-                  { backgroundColor: colors.surface, borderColor: colors.border },
+                  pressed && styles.pressed,
                 ]}
               >
-                <Text style={[styles.choiceSecondaryText, { color: colors.text }]}>
+                <Text style={styles.choiceSecondaryText}>
                   {step.stepOrder > 0
                     ? `Modifica passaggio #${step.stepOrder} (${STEP_ROLE_LABELS[step.role]})`
                     : `Modifica passaggio senza numero (${STEP_ROLE_LABELS[step.role]})`}
@@ -1038,11 +1063,12 @@ export function RouteEditorScreen() {
 
             <Pressable
               onPress={() => setReuseHoldChoice(null)}
-              style={styles.choiceCancelButton}
+              style={({ pressed }) => [
+                styles.choiceCancelButton,
+                pressed && styles.pressed,
+              ]}
             >
-              <Text style={[styles.choiceCancelText, { color: colors.mutedText }]}>
-                Annulla
-              </Text>
+              <Text style={styles.choiceCancelText}>Annulla</Text>
             </Pressable>
           </Pressable>
         </Pressable>
@@ -1063,12 +1089,7 @@ export function RouteEditorScreen() {
             keyboardShouldPersistTaps="handled"
           >
             {draftStep ? (
-              <View
-                style={[
-                  styles.stepFormCard,
-                  { backgroundColor: colors.card, borderColor: colors.border },
-                ]}
-              >
+              <View style={styles.stepFormCard}>
                 <StepRuleForm
                   stepOrder={draftStep.stepOrder}
                   suggestedOrder={nextStepOrder}
@@ -1092,7 +1113,7 @@ export function RouteEditorScreen() {
           </ScrollView>
         </KeyboardAvoidingView>
       </Modal>
-    </SafeAreaView>
+    </View>
   );
 }
 
@@ -1100,40 +1121,60 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
   },
-  header: {
+  topBar: {
+    width: '100%',
+  },
+  topBarInner: {
+    height: 52,
+    paddingHorizontal: 10,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    borderBottomWidth: 1,
     gap: 8,
   },
   headerAction: {
-    minWidth: 68,
-    paddingVertical: 4,
+    minHeight: 44,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2,
+    paddingRight: 4,
   },
   cancelText: {
+    color: '#FFFFFF',
     fontSize: 15,
-    fontWeight: '600',
+    fontWeight: '700',
   },
   headerTitle: {
     flex: 1,
     textAlign: 'center',
-    fontSize: 16,
+    fontSize: 17,
     fontWeight: '800',
+    color: '#FFFFFF',
   },
   savePill: {
-    minWidth: 68,
-    paddingHorizontal: 14,
-    paddingVertical: 7,
-    borderRadius: 10,
+    minHeight: 36,
+    paddingHorizontal: 16,
+    borderRadius: 999,
+    backgroundColor: 'rgba(255,255,255,0.22)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.55)',
     alignItems: 'center',
+    justifyContent: 'center',
+  },
+  savePillDisabled: {
+    opacity: 0.5,
   },
   savePillText: {
     color: '#FFFFFF',
     fontSize: 14,
-    fontWeight: '700',
+    fontWeight: '800',
+  },
+  emptyBackPill: {
+    minHeight: 44,
+    paddingHorizontal: 22,
+    borderRadius: 999,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   centerState: {
     flex: 1,
@@ -1141,16 +1182,20 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     padding: 24,
     gap: 14,
+    backgroundColor: '#181B22',
   },
   emptyText: {
+    color: '#F1F5F9',
     fontSize: 15,
     fontWeight: '600',
     textAlign: 'center',
   },
   metaCard: {
+    backgroundColor: '#181B22',
+    borderBottomWidth: 1,
+    borderBottomColor: '#2A303D',
     paddingHorizontal: 12,
     paddingVertical: 10,
-    borderBottomWidth: 1,
     gap: 8,
   },
   metaTopRow: {
@@ -1160,34 +1205,52 @@ const styles = StyleSheet.create({
   },
   nameInput: {
     flex: 1,
-    minHeight: 40,
+    minHeight: 42,
+    backgroundColor: '#242934',
     borderWidth: 1,
-    borderRadius: 10,
-    paddingHorizontal: 10,
+    borderColor: '#363E50',
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    color: '#FFFFFF',
     fontSize: 14,
     fontWeight: '600',
   },
   gradeSelector: {
-    minHeight: 40,
+    minHeight: 42,
     paddingHorizontal: 12,
-    borderRadius: 10,
+    borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
   },
   gradeSelectorText: {
     color: '#FFFFFF',
+    fontSize: 15,
+    fontWeight: '900',
+    fontStyle: 'italic',
+    letterSpacing: -0.3,
+  },
+  secondaryGradeEmpty: {
+    backgroundColor: '#242934',
+    borderWidth: 1,
+    borderColor: '#363E50',
+  },
+  secondaryGradeEmptyText: {
+    color: '#CBD5E1',
     fontSize: 14,
-    fontWeight: '800',
+    fontWeight: '700',
   },
   collapseButton: {
-    width: 36,
-    height: 40,
-    borderRadius: 10,
+    minWidth: 40,
+    minHeight: 40,
+    borderRadius: 12,
+    backgroundColor: '#242934',
     borderWidth: 1,
+    borderColor: '#363E50',
     alignItems: 'center',
     justifyContent: 'center',
   },
   collapseButtonText: {
+    color: '#FFFFFF',
     fontSize: 12,
     fontWeight: '700',
   },
@@ -1200,55 +1263,78 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   metaLabel: {
+    color: '#8E95A9',
     fontSize: 12,
     fontWeight: '700',
-    width: 36,
+    width: 38,
   },
   pillRow: {
     flexDirection: 'row',
     gap: 6,
   },
   smallChip: {
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 8,
+    minHeight: 36,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 999,
     borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  smallChipIdle: {
+    backgroundColor: '#242934',
+    borderColor: '#363E50',
   },
   smallChipText: {
     fontSize: 12,
     fontWeight: '700',
   },
+  smallChipTextActive: {
+    color: '#FFFFFF',
+  },
+  smallChipTextIdle: {
+    color: '#CBD5E1',
+  },
   notesInput: {
-    minHeight: 38,
+    minHeight: 42,
+    backgroundColor: '#242934',
     borderWidth: 1,
-    borderRadius: 10,
-    paddingHorizontal: 10,
+    borderColor: '#363E50',
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    color: '#FFFFFF',
     fontSize: 13,
   },
   commentsField: {
-    gap: 4,
+    gap: 5,
   },
   commentsLabel: {
+    color: '#8E95A9',
     fontSize: 12,
     fontWeight: '700',
   },
   commentsTextarea: {
     minHeight: 74,
+    backgroundColor: '#242934',
     borderWidth: 1,
-    borderRadius: 10,
-    paddingHorizontal: 10,
+    borderColor: '#363E50',
+    borderRadius: 12,
+    paddingHorizontal: 12,
     paddingVertical: 10,
+    color: '#FFFFFF',
     fontSize: 13,
+    lineHeight: 19,
   },
   canvasWrapper: {
     flex: 1,
     backgroundColor: '#000000',
   },
   bottomPanel: {
+    backgroundColor: '#181B22',
     borderTopWidth: 1,
+    borderTopColor: '#2A303D',
     paddingHorizontal: 12,
-    paddingTop: 8,
-    paddingBottom: 8,
+    paddingTop: 10,
     gap: 8,
   },
   toolSwitchRow: {
@@ -1257,16 +1343,26 @@ const styles = StyleSheet.create({
   },
   toolButton: {
     flex: 1,
-    minHeight: 38,
-    borderRadius: 9,
+    minHeight: 40,
+    borderRadius: 999,
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: 6,
+    paddingHorizontal: 8,
+  },
+  toolButtonIdle: {
+    backgroundColor: '#242934',
+    borderColor: '#384052',
   },
   toolButtonText: {
     fontSize: 13,
     fontWeight: '700',
+  },
+  toolButtonTextActive: {
+    color: '#FFFFFF',
+  },
+  toolButtonTextIdle: {
+    color: '#CBD5E1',
   },
   stepsHeaderRow: {
     flexDirection: 'row',
@@ -1274,6 +1370,7 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
   },
   stepsTitle: {
+    color: '#FFFFFF',
     fontSize: 13,
     fontWeight: '700',
   },
@@ -1282,8 +1379,10 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   noStepsText: {
+    color: '#8E95A9',
     fontSize: 12,
-    paddingBottom: 4,
+    lineHeight: 17,
+    paddingBottom: 2,
   },
   stepsListCompact: {
     maxHeight: 112,
@@ -1297,33 +1396,37 @@ const styles = StyleSheet.create({
   stepRow: {
     flexDirection: 'row',
     alignItems: 'center',
+    backgroundColor: '#242934',
     borderWidth: 1,
-    borderRadius: 10,
+    borderRadius: 12,
+    minHeight: 46,
     paddingHorizontal: 10,
     paddingVertical: 7,
     gap: 10,
   },
   stepOrderBadge: {
-    width: 26,
-    height: 26,
-    borderRadius: 13,
+    minWidth: 28,
+    height: 28,
+    borderRadius: 14,
+    paddingHorizontal: 5,
     alignItems: 'center',
     justifyContent: 'center',
   },
   stepOrderText: {
-    color: '#FFFFFF',
     fontSize: 12,
     fontWeight: '800',
   },
   stepInfo: {
     flex: 1,
-    gap: 1,
+    gap: 2,
   },
   stepPrimaryText: {
+    color: '#FFFFFF',
     fontSize: 13,
     fontWeight: '700',
   },
   stepNoteText: {
+    color: '#8E95A9',
     fontSize: 11,
   },
   editLinkText: {
@@ -1332,25 +1435,44 @@ const styles = StyleSheet.create({
   },
   modalBackdrop: {
     flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.6)',
+    backgroundColor: 'rgba(0,0,0,0.72)',
     justifyContent: 'center',
     padding: 20,
   },
   gradeModalCard: {
-    borderRadius: 16,
+    backgroundColor: '#181B22',
+    borderColor: '#2E3545',
+    borderRadius: 20,
     borderWidth: 1,
-    padding: 16,
-    gap: 12,
+    padding: 18,
+    gap: 14,
   },
   modalTitle: {
+    color: '#FFFFFF',
     fontSize: 17,
     fontWeight: '800',
     textAlign: 'center',
   },
   modalSubtitle: {
+    color: '#8E95A9',
     fontSize: 13,
     lineHeight: 18,
     textAlign: 'center',
+  },
+  removeGradeButton: {
+    minHeight: 44,
+    borderRadius: 12,
+    borderWidth: 1,
+    backgroundColor: '#242934',
+    borderColor: '#EF4444',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 14,
+  },
+  removeGradeText: {
+    color: '#EF4444',
+    fontSize: 14,
+    fontWeight: '700',
   },
   gradeGrid: {
     flexDirection: 'row',
@@ -1360,25 +1482,34 @@ const styles = StyleSheet.create({
   },
   gradeGridItem: {
     width: 58,
-    height: 40,
-    borderRadius: 10,
-    borderWidth: 1,
+    height: 44,
+    borderRadius: 12,
+    borderWidth: 1.5,
     alignItems: 'center',
     justifyContent: 'center',
   },
   gradeGridText: {
     fontSize: 14,
-    fontWeight: '700',
+    fontWeight: '800',
+  },
+  gradeGridTextActive: {
+    color: '#FFFFFF',
+    fontStyle: 'italic',
+  },
+  gradeGridTextIdle: {
+    color: '#E5E7EB',
   },
   choiceModalCard: {
-    borderRadius: 16,
+    backgroundColor: '#181B22',
+    borderColor: '#2E3545',
+    borderRadius: 20,
     borderWidth: 1,
-    padding: 16,
+    padding: 18,
     gap: 10,
   },
   choicePrimaryButton: {
-    minHeight: 44,
-    borderRadius: 10,
+    minHeight: 46,
+    borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 14,
@@ -1389,22 +1520,27 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   choiceSecondaryButton: {
-    minHeight: 42,
-    borderRadius: 10,
+    minHeight: 44,
+    borderRadius: 12,
     borderWidth: 1,
+    backgroundColor: '#242934',
+    borderColor: '#363E50',
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 14,
   },
   choiceSecondaryText: {
+    color: '#FFFFFF',
     fontSize: 14,
     fontWeight: '600',
   },
   choiceCancelButton: {
-    paddingVertical: 8,
+    minHeight: 44,
     alignItems: 'center',
+    justifyContent: 'center',
   },
   choiceCancelText: {
+    color: '#9CA3AF',
     fontSize: 14,
     fontWeight: '600',
   },
@@ -1413,8 +1549,14 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   stepFormCard: {
-    borderRadius: 16,
+    backgroundColor: '#181B22',
+    borderColor: '#2E3545',
+    borderRadius: 20,
     borderWidth: 1,
+    padding: 18,
     overflow: 'hidden',
+  },
+  pressed: {
+    opacity: 0.78,
   },
 });

@@ -10,9 +10,12 @@ import {
 } from 'react-native';
 
 import { STEP_ROLE_LABELS } from '@/constants';
-import { HOLD_ROLE_COLORS, useThemeColors } from '@/theme';
+import { HOLD_ROLE_COLORS } from '@/theme';
 import type { FontGrade, MatchRule, StepLimb, StepRole } from '@/types/climbing';
-import { FONT_GRADES } from '@/utils/font-grades';
+import { FONT_GRADES, getGradeRangeColor } from '@/utils/font-grades';
+
+const EDITOR_ACCENT = '#EC1C3E';
+const EDITOR_DANGER = '#EF4444';
 
 export interface StepRuleFormProps {
   stepOrder: number;
@@ -74,15 +77,20 @@ export function StepRuleForm({
   onDelete,
   onCancel,
 }: StepRuleFormProps) {
-  const colors = useThemeColors();
   const [showAllTopGrades, setShowAllTopGrades] = React.useState(false);
-  const activeTextOnPrimary =
-    colors.scheme === 'dark' ? '#0B0F17' : '#FFFFFF';
   const hasOrder = stepOrder > 0;
   const uniqueSuggestedGrades = React.useMemo(
     () => Array.from(new Set(suggestedTopGrades)),
     [suggestedTopGrades]
   );
+
+  const hasCustomTopGrade = Boolean(
+    topGrade && !uniqueSuggestedGrades.includes(topGrade)
+  );
+  const customTopGradeColor =
+    hasCustomTopGrade && topGrade
+      ? getGradeRangeColor(topGrade)
+      : EDITOR_ACCENT;
 
   const handleToggleNumbered = (numbered: boolean) => {
     if (numbered === hasOrder) return;
@@ -105,12 +113,11 @@ export function StepRuleForm({
     <ScrollView
       showsVerticalScrollIndicator={false}
       keyboardShouldPersistTaps="handled"
+      style={styles.scroll}
       contentContainerStyle={styles.container}
     >
       <View style={styles.section}>
-        <Text style={[styles.label, { color: colors.mutedText }]}>
-          Numero mossa
-        </Text>
+        <Text style={styles.label}>Numero mossa</Text>
         <View style={styles.chipsWrap}>
           {(
             [
@@ -123,25 +130,19 @@ export function StepRuleForm({
               <Pressable
                 key={option.label}
                 onPress={() => handleToggleNumbered(option.numbered)}
+                hitSlop={4}
                 accessibilityRole="button"
                 accessibilityState={{ selected: isSelected }}
                 style={({ pressed }) => [
                   styles.chip,
-                  {
-                    backgroundColor: isSelected
-                      ? colors.primary
-                      : colors.surface,
-                    borderColor: isSelected ? colors.primary : colors.border,
-                  },
+                  isSelected ? styles.chipActiveAccent : styles.chipIdle,
                   pressed && styles.pressed,
                 ]}
               >
                 <Text
                   style={[
                     styles.chipText,
-                    {
-                      color: isSelected ? activeTextOnPrimary : colors.text,
-                    },
+                    isSelected ? styles.chipTextActive : styles.chipTextIdle,
                   ]}
                 >
                   {option.label}
@@ -160,28 +161,15 @@ export function StepRuleForm({
               accessibilityLabel="Diminuisci ordine"
               style={({ pressed }) => [
                 styles.stepperButton,
-                {
-                  backgroundColor: colors.surface,
-                  borderColor: colors.border,
-                },
                 stepOrder <= 1 && styles.disabledButton,
                 pressed && styles.pressed,
               ]}
             >
-              <Text style={[styles.stepperButtonText, { color: colors.text }]}>
-                −
-              </Text>
+              <Text style={styles.stepperButtonText}>−</Text>
             </Pressable>
 
-            <View
-              style={[
-                styles.orderValueBox,
-                { backgroundColor: colors.card, borderColor: colors.border },
-              ]}
-            >
-              <Text style={[styles.orderValueText, { color: colors.text }]}>
-                {stepOrder}
-              </Text>
+            <View style={styles.orderValueBox}>
+              <Text style={styles.orderValueText}>{stepOrder}</Text>
             </View>
 
             <Pressable
@@ -190,27 +178,25 @@ export function StepRuleForm({
               accessibilityLabel="Aumenta ordine"
               style={({ pressed }) => [
                 styles.stepperButton,
-                {
-                  backgroundColor: colors.surface,
-                  borderColor: colors.border,
-                },
                 pressed && styles.pressed,
               ]}
             >
-              <Text style={[styles.stepperButtonText, { color: colors.text }]}>
-                +
-              </Text>
+              <Text style={styles.stepperButtonText}>+</Text>
             </Pressable>
           </View>
         ) : null}
       </View>
 
       <View style={styles.section}>
-        <Text style={[styles.label, { color: colors.mutedText }]}>Ruolo</Text>
+        <Text style={styles.label}>Ruolo</Text>
         <View style={styles.chipsWrap}>
           {ROLE_OPTIONS.map((option) => {
             const isSelected = role === option.value;
             const roleColor = HOLD_ROLE_COLORS[option.value];
+            const selectedTextColor =
+              option.value === 'finish' || option.value === 'foot_only'
+                ? '#FFFFFF'
+                : '#0B0F17';
             return (
               <Pressable
                 key={option.value}
@@ -222,14 +208,17 @@ export function StepRuleForm({
                     ...(option.value !== 'finish' ? { topGrade: undefined } : {}),
                   });
                 }}
+                hitSlop={4}
                 accessibilityRole="button"
                 accessibilityState={{ selected: isSelected }}
                 style={({ pressed }) => [
                   styles.chip,
-                  {
-                    backgroundColor: isSelected ? roleColor : colors.surface,
-                    borderColor: isSelected ? roleColor : colors.border,
-                  },
+                  isSelected
+                    ? {
+                        backgroundColor: roleColor,
+                        borderColor: roleColor,
+                      }
+                    : styles.chipIdle,
                   pressed && styles.pressed,
                 ]}
               >
@@ -237,14 +226,16 @@ export function StepRuleForm({
                   style={[
                     styles.roleDot,
                     {
-                      backgroundColor: isSelected ? '#FFFFFF' : roleColor,
+                      backgroundColor: isSelected
+                        ? selectedTextColor
+                        : roleColor,
                     },
                   ]}
                 />
                 <Text
                   style={[
                     styles.chipText,
-                    { color: isSelected ? '#0B0F17' : colors.text },
+                    { color: isSelected ? selectedTextColor : '#FFFFFF' },
                   ]}
                 >
                   {option.label}
@@ -257,9 +248,7 @@ export function StepRuleForm({
 
       {role === 'finish' ? (
         <View style={styles.section}>
-          <Text style={[styles.label, { color: colors.mutedText }]}>
-            Etichetta Top (al posto del numero)
-          </Text>
+          <Text style={styles.label}>Etichetta Top (al posto del numero)</Text>
           <View style={styles.chipsWrap}>
             <Pressable
               onPress={() => {
@@ -267,19 +256,19 @@ export function StepRuleForm({
                 setShowAllTopGrades(false);
                 onChange({ topGrade: undefined });
               }}
+              hitSlop={4}
+              accessibilityRole="button"
+              accessibilityState={{ selected: !topGrade }}
               style={({ pressed }) => [
                 styles.chip,
-                {
-                  backgroundColor: !topGrade ? colors.primary : colors.surface,
-                  borderColor: !topGrade ? colors.primary : colors.border,
-                },
+                !topGrade ? styles.chipActiveAccent : styles.chipIdle,
                 pressed && styles.pressed,
               ]}
             >
               <Text
                 style={[
                   styles.chipText,
-                  { color: !topGrade ? activeTextOnPrimary : colors.text },
+                  !topGrade ? styles.chipTextActive : styles.chipTextIdle,
                 ]}
               >
                 Usa numero
@@ -288,6 +277,7 @@ export function StepRuleForm({
 
             {uniqueSuggestedGrades.map((grade) => {
               const isSelected = topGrade === grade;
+              const gradeColor = getGradeRangeColor(grade);
               return (
                 <Pressable
                   key={`top-sug-${grade}`}
@@ -296,19 +286,27 @@ export function StepRuleForm({
                     setShowAllTopGrades(false);
                     onChange({ topGrade: grade });
                   }}
+                  hitSlop={4}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: isSelected }}
                   style={({ pressed }) => [
                     styles.chip,
-                    {
-                      backgroundColor: isSelected ? colors.primary : colors.surface,
-                      borderColor: isSelected ? colors.primary : colors.border,
-                    },
+                    isSelected
+                      ? {
+                          backgroundColor: gradeColor,
+                          borderColor: gradeColor,
+                        }
+                      : {
+                          backgroundColor: '#242934',
+                          borderColor: `${gradeColor}66`,
+                        },
                     pressed && styles.pressed,
                   ]}
                 >
                   <Text
                     style={[
                       styles.chipText,
-                      { color: isSelected ? activeTextOnPrimary : colors.text },
+                      isSelected ? styles.chipTextActive : styles.chipTextIdle,
                     ]}
                   >
                     {grade}
@@ -322,36 +320,31 @@ export function StepRuleForm({
                 void Haptics.selectionAsync();
                 setShowAllTopGrades((prev) => !prev);
               }}
+              hitSlop={4}
+              accessibilityRole="button"
+              accessibilityState={{
+                selected: showAllTopGrades || hasCustomTopGrade,
+              }}
               style={({ pressed }) => [
                 styles.chip,
-                {
-                  backgroundColor:
-                    showAllTopGrades ||
-                    (topGrade && !uniqueSuggestedGrades.includes(topGrade))
-                      ? colors.primary
-                      : colors.surface,
-                  borderColor:
-                    showAllTopGrades ||
-                    (topGrade && !uniqueSuggestedGrades.includes(topGrade))
-                      ? colors.primary
-                      : colors.border,
-                },
+                showAllTopGrades || hasCustomTopGrade
+                  ? {
+                      backgroundColor: customTopGradeColor,
+                      borderColor: customTopGradeColor,
+                    }
+                  : styles.chipIdle,
                 pressed && styles.pressed,
               ]}
             >
               <Text
                 style={[
                   styles.chipText,
-                  {
-                    color:
-                      showAllTopGrades ||
-                      (topGrade && !uniqueSuggestedGrades.includes(topGrade))
-                        ? activeTextOnPrimary
-                        : colors.text,
-                  },
+                  showAllTopGrades || hasCustomTopGrade
+                    ? styles.chipTextActive
+                    : styles.chipTextIdle,
                 ]}
               >
-                {topGrade && !uniqueSuggestedGrades.includes(topGrade)
+                {hasCustomTopGrade && topGrade
                   ? `Grado: ${topGrade}`
                   : 'Scegli grado...'}
               </Text>
@@ -366,6 +359,7 @@ export function StepRuleForm({
             >
               {FONT_GRADES.map((grade) => {
                 const isSelected = topGrade === grade;
+                const gradeColor = getGradeRangeColor(grade);
                 return (
                   <Pressable
                     key={`top-all-${grade}`}
@@ -374,20 +368,27 @@ export function StepRuleForm({
                       onChange({ topGrade: grade });
                       setShowAllTopGrades(false);
                     }}
-                    style={[
+                    hitSlop={4}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: isSelected }}
+                    style={({ pressed }) => [
                       styles.chip,
-                      {
-                        backgroundColor: isSelected
-                          ? colors.primary
-                          : colors.surface,
-                        borderColor: isSelected ? colors.primary : colors.border,
-                      },
+                      isSelected
+                        ? {
+                            backgroundColor: gradeColor,
+                            borderColor: gradeColor,
+                          }
+                        : {
+                            backgroundColor: '#242934',
+                            borderColor: `${gradeColor}66`,
+                          },
+                      pressed && styles.pressed,
                     ]}
                   >
                     <Text
                       style={[
                         styles.chipText,
-                        { color: isSelected ? activeTextOnPrimary : colors.text },
+                        isSelected ? styles.chipTextActive : styles.chipTextIdle,
                       ]}
                     >
                       {grade}
@@ -401,9 +402,7 @@ export function StepRuleForm({
       ) : null}
 
       <View style={styles.section}>
-        <Text style={[styles.label, { color: colors.mutedText }]}>
-          Arto / Lato
-        </Text>
+        <Text style={styles.label}>Arto / Lato</Text>
         <View style={styles.chipsWrap}>
           {LIMB_OPTIONS.map((option) => {
             const isSelected = limb === option.value;
@@ -415,25 +414,19 @@ export function StepRuleForm({
                   void Haptics.selectionAsync();
                   onChange({ limb: option.value });
                 }}
+                hitSlop={4}
                 accessibilityRole="button"
                 accessibilityState={{ selected: isSelected }}
                 style={({ pressed }) => [
                   styles.chip,
-                  {
-                    backgroundColor: isSelected
-                      ? colors.primary
-                      : colors.surface,
-                    borderColor: isSelected ? colors.primary : colors.border,
-                  },
+                  isSelected ? styles.chipActiveAccent : styles.chipIdle,
                   pressed && styles.pressed,
                 ]}
               >
                 <Text
                   style={[
                     styles.chipText,
-                    {
-                      color: isSelected ? activeTextOnPrimary : colors.text,
-                    },
+                    isSelected ? styles.chipTextActive : styles.chipTextIdle,
                   ]}
                 >
                   {option.label}
@@ -445,9 +438,7 @@ export function StepRuleForm({
       </View>
 
       <View style={styles.section}>
-        <Text style={[styles.label, { color: colors.mutedText }]}>
-          Accoppiamento
-        </Text>
+        <Text style={styles.label}>Accoppiamento</Text>
         <View style={styles.chipsWrap}>
           {MATCH_OPTIONS.map((option) => {
             const isSelected = matchRule === option.value;
@@ -459,25 +450,19 @@ export function StepRuleForm({
                   void Haptics.selectionAsync();
                   onChange({ matchRule: option.value });
                 }}
+                hitSlop={4}
                 accessibilityRole="button"
                 accessibilityState={{ selected: isSelected }}
                 style={({ pressed }) => [
                   styles.chip,
-                  {
-                    backgroundColor: isSelected
-                      ? colors.primary
-                      : colors.surface,
-                    borderColor: isSelected ? colors.primary : colors.border,
-                  },
+                  isSelected ? styles.chipActiveAccent : styles.chipIdle,
                   pressed && styles.pressed,
                 ]}
               >
                 <Text
                   style={[
                     styles.chipText,
-                    {
-                      color: isSelected ? activeTextOnPrimary : colors.text,
-                    },
+                    isSelected ? styles.chipTextActive : styles.chipTextIdle,
                   ]}
                 >
                   {option.label}
@@ -489,22 +474,15 @@ export function StepRuleForm({
       </View>
 
       <View style={styles.section}>
-        <Text style={[styles.label, { color: colors.mutedText }]}>Nota</Text>
+        <Text style={styles.label}>Nota</Text>
         <TextInput
           value={note}
           onChangeText={(text) => onChange({ note: text })}
           placeholder="Es. tallonaggio, spallata, dinamico..."
-          placeholderTextColor={colors.mutedText}
+          placeholderTextColor="#8E95A9"
           maxLength={140}
           returnKeyType="done"
-          style={[
-            styles.noteInput,
-            {
-              backgroundColor: colors.surface,
-              borderColor: colors.border,
-              color: colors.text,
-            },
-          ]}
+          style={styles.noteInput}
         />
       </View>
 
@@ -514,16 +492,11 @@ export function StepRuleForm({
           accessibilityRole="button"
           style={({ pressed }) => [
             styles.actionButton,
-            {
-              backgroundColor: colors.surface,
-              borderColor: colors.border,
-            },
+            styles.cancelButton,
             pressed && styles.pressed,
           ]}
         >
-          <Text style={[styles.actionText, { color: colors.text }]}>
-            Annulla
-          </Text>
+          <Text style={styles.cancelButtonText}>Annulla</Text>
         </Pressable>
 
         {onDelete ? (
@@ -535,16 +508,11 @@ export function StepRuleForm({
             accessibilityRole="button"
             style={({ pressed }) => [
               styles.actionButton,
-              {
-                backgroundColor: colors.surface,
-                borderColor: colors.danger,
-              },
+              styles.deleteButton,
               pressed && styles.pressed,
             ]}
           >
-            <Text style={[styles.actionText, { color: colors.danger }]}>
-              Elimina
-            </Text>
+            <Text style={styles.deleteButtonText}>Elimina</Text>
           </Pressable>
         ) : null}
 
@@ -557,16 +525,10 @@ export function StepRuleForm({
           style={({ pressed }) => [
             styles.actionButton,
             styles.saveButton,
-            {
-              backgroundColor: colors.primary,
-              borderColor: colors.primary,
-            },
             pressed && styles.pressed,
           ]}
         >
-          <Text style={[styles.actionText, { color: activeTextOnPrimary }]}>
-            Salva
-          </Text>
+          <Text style={styles.saveButtonText}>Salva</Text>
         </Pressable>
       </View>
     </ScrollView>
@@ -574,18 +536,22 @@ export function StepRuleForm({
 }
 
 const styles = StyleSheet.create({
+  scroll: {
+    backgroundColor: '#181B22',
+  },
   container: {
     gap: 16,
-    paddingBottom: 12,
+    paddingBottom: 6,
   },
   section: {
     gap: 8,
   },
   label: {
-    fontSize: 13,
+    color: '#9CA3AF',
+    fontSize: 12,
     fontWeight: '700',
     textTransform: 'uppercase',
-    letterSpacing: 0.4,
+    letterSpacing: 0.5,
   },
   stepperRow: {
     flexDirection: 'row',
@@ -597,10 +563,13 @@ const styles = StyleSheet.create({
     height: 44,
     borderRadius: 12,
     borderWidth: 1,
+    backgroundColor: '#242934',
+    borderColor: '#384052',
     alignItems: 'center',
     justifyContent: 'center',
   },
   stepperButtonText: {
+    color: '#FFFFFF',
     fontSize: 22,
     fontWeight: '700',
   },
@@ -613,10 +582,13 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     borderRadius: 12,
     borderWidth: 1,
+    backgroundColor: '#242934',
+    borderColor: '#384052',
     alignItems: 'center',
     justifyContent: 'center',
   },
   orderValueText: {
+    color: '#FFFFFF',
     fontSize: 18,
     fontWeight: '800',
   },
@@ -640,6 +612,14 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 6,
   },
+  chipIdle: {
+    backgroundColor: '#242934',
+    borderColor: '#384052',
+  },
+  chipActiveAccent: {
+    backgroundColor: EDITOR_ACCENT,
+    borderColor: EDITOR_ACCENT,
+  },
   roleDot: {
     width: 8,
     height: 8,
@@ -649,10 +629,19 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '700',
   },
+  chipTextActive: {
+    color: '#FFFFFF',
+  },
+  chipTextIdle: {
+    color: '#E5E7EB',
+  },
   noteInput: {
     minHeight: 44,
     borderRadius: 12,
     borderWidth: 1,
+    backgroundColor: '#242934',
+    borderColor: '#384052',
+    color: '#FFFFFF',
     paddingHorizontal: 14,
     paddingVertical: 10,
     fontSize: 15,
@@ -672,10 +661,31 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     paddingHorizontal: 12,
   },
+  cancelButton: {
+    backgroundColor: '#242934',
+    borderColor: '#384052',
+  },
+  cancelButtonText: {
+    color: '#FFFFFF',
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  deleteButton: {
+    backgroundColor: '#242934',
+    borderColor: EDITOR_DANGER,
+  },
+  deleteButtonText: {
+    color: EDITOR_DANGER,
+    fontSize: 15,
+    fontWeight: '700',
+  },
   saveButton: {
     flex: 1.2,
+    backgroundColor: EDITOR_ACCENT,
+    borderColor: EDITOR_ACCENT,
   },
-  actionText: {
+  saveButtonText: {
+    color: '#FFFFFF',
     fontSize: 15,
     fontWeight: '700',
   },
