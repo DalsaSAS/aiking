@@ -25,9 +25,14 @@ jobs:
 
       - name: Build unsigned Release .app
         run: |
+          set -euo pipefail
+          WORKSPACE=$(ls -d ios/*.xcworkspace | head -n 1)
+          SCHEME=$(basename "$WORKSPACE" .xcworkspace)
+          echo "APP_SCHEME=$SCHEME" >> "$GITHUB_ENV"
+          echo "Building workspace=$WORKSPACE scheme=$SCHEME"
           xcodebuild \
-            -workspace ios/Aiking.xcworkspace \
-            -scheme Aiking \
+            -workspace "$WORKSPACE" \
+            -scheme "$SCHEME" \
             -configuration Release \
             -sdk iphoneos \
             -derivedDataPath ios/build \
@@ -35,16 +40,17 @@ jobs:
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGNING_ALLOWED=NO
 
-      - name: Package Aiking.ipa
+      - name: Package IPA
         run: |
+          set -euo pipefail
           mkdir -p build_ipa/Payload
-          cp -R ios/build/Build/Products/Release-iphoneos/Aiking.app build_ipa/Payload/
+          cp -R "ios/build/Build/Products/Release-iphoneos/${APP_SCHEME}.app" build_ipa/Payload/
           cd build_ipa
-          zip -r -y ../Aiking.ipa Payload
+          zip -r -y "../${APP_SCHEME}.ipa" Payload
 
-      - name: Upload Aiking.ipa artifact
+      - name: Upload IPA artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Aiking-ios-unsigned
-          path: Aiking.ipa
+          name: ${{ env.APP_SCHEME }}-ios-unsigned
+          path: ${{ env.APP_SCHEME }}.ipa
           if-no-files-found: error
