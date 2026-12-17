@@ -15,6 +15,9 @@ import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import * as ScreenOrientation from 'expo-screen-orientation';
 import * as Sharing from 'expo-sharing';
 import { captureRef } from 'react-native-view-shot';
+import { isCloudConfigured } from '@/cloud/config';
+import { canModifyRoute } from '@/cloud/permissions';
+import { queueAndPushRouteDelete } from '@/cloud/sync-service';
 import { RouteViewerSheet } from '@/components/route-viewer-sheet';
 import { WallCanvas } from '@/components/wall-canvas';
 import { ExportPoster } from '@/components/wall-canvas/export-poster';
@@ -28,6 +31,7 @@ import {
 import {
   deleteRoute,
   exportSingleRouteJson,
+  getCloudSettings,
   getRouteWithSteps,
   getWalls,
   listHolds,
@@ -45,6 +49,7 @@ import {
 } from '@/screens/shared/icons';
 import { useThemeColors } from '@/theme';
 import type {
+  CloudSettings,
   FontGrade,
   Hold,
   NormalizedPoint,
@@ -108,6 +113,7 @@ export function RouteViewerScreen() {
   const [holds, setHolds] = useState<Hold[]>([]);
   const [route, setRoute] = useState<RouteWithSteps | null>(null);
   const [siblingRoutes, setSiblingRoutes] = useState<Route[]>([]);
+  const [cloudSettings, setCloudSettings] = useState<CloudSettings | null>(null);
   const [loading, setLoading] = useState(true);
   const [dimmingEnabled, setDimmingEnabled] = useState(true);
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -123,11 +129,12 @@ export function RouteViewerScreen() {
         return;
       }
       try {
-        const [{ primary, secondary }, loadedRoute, wallHolds] =
+        const [{ primary, secondary }, loadedRoute, wallHolds, settings] =
           await Promise.all([
             getWalls(),
             getRouteWithSteps(targetId),
             listHolds(),
+            getCloudSettings(),
           ]);
         const siblings = loadedRoute
           ? await listRoutes(
@@ -141,6 +148,7 @@ export function RouteViewerScreen() {
         setSecondaryWall(secondary);
         setHolds(wallHolds);
         setRoute(loadedRoute);
+        setCloudSettings(settings);
         if (loadedRoute && !siblings.some((r) => r.id === loadedRoute.id)) {
           setSiblingRoutes([loadedRoute, ...siblings]);
         } else {
@@ -398,8 +406,18 @@ export function RouteViewerScreen() {
     if (!route) {
       return;
     }
+    const settings = cloudSettings ?? { role: 'viewer' as const, deviceId: '' };
+    if (!canModifyRoute(route, settings, isCloudConfigured())) {
+      Alert.alert(
+        'Non autorizzato',
+        settings.role === 'viewer'
+          ? 'Inserisci il PIN del gruppo in Muro & Backup per modificare i tuoi tracciati.'
+          : 'Puoi modificare solo i tracciati creati da questo telefono (o con PIN Admin).'
+      );
+      return;
+    }
     router.push({ pathname: '/route-editor', params: { id: route.id } });
-  }, [route, router]);
+  }, [cloudSettings, route, router]);
 
   const handleShareJson = useCallback(async () => {
     if (!route || exporting) {
@@ -506,6 +524,16 @@ export function RouteViewerScreen() {
     if (!route) {
       return;
     }
+    const settings = cloudSettings ?? { role: 'viewer' as const, deviceId: '' };
+    if (!canModifyRoute(route, settings, isCloudConfigured())) {
+      Alert.alert(
+        'Non autorizzato',
+        settings.role === 'viewer'
+          ? 'Inserisci il PIN del gruppo in Muro & Backup per eliminare i tuoi tracciati.'
+          : 'Puoi eliminare solo i tracciati creati da questo telefono (o con PIN Admin).'
+      );
+      return;
+    }
     const targetRoute = route;
     Alert.alert(
       'Elimina tracciato',
@@ -519,6 +547,7 @@ export function RouteViewerScreen() {
             void (async () => {
               try {
                 await deleteRoute(targetRoute.id);
+                void queueAndPushRouteDelete(targetRoute.id);
                 await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
                 router.back();
               } catch (error) {
@@ -533,7 +562,7 @@ export function RouteViewerScreen() {
         },
       ]
     );
-  }, [route, router]);
+  }, [cloudSettings, route, router]);
 
   const handleOpenMenu = useCallback(() => {
     if (!route) {

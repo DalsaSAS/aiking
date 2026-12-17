@@ -82,6 +82,28 @@ export interface RouteStep {
   note?: string;
 }
 
+export type CloudRole = 'viewer' | 'friend' | 'admin';
+
+export interface CloudSettings {
+  deviceId: string;
+  pin: string;
+  role: CloudRole;
+  defaultSetterName: string;
+  lastSyncedAt: string | null;
+}
+
+export type SyncEntityType = 'route' | 'wall' | 'holds';
+export type SyncActionType = 'upsert' | 'delete' | 'replace';
+
+export interface SyncQueueItem {
+  id: string;
+  entityType: SyncEntityType;
+  entityId: string;
+  action: SyncActionType;
+  payloadJson: string | null;
+  createdAt: string;
+}
+
 export interface Route {
   id: string;
   type: RouteType;
@@ -92,6 +114,8 @@ export interface Route {
   setterName?: string;
   notes?: string;
   createdAt: string;
+  updatedAt?: string;
+  ownerDeviceId?: string;
   isCompleted?: boolean;
   isFavorite?: boolean;
 }

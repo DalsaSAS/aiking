@@ -44,6 +44,8 @@ CREATE TABLE IF NOT EXISTS routes (
   setter_name TEXT,
   notes TEXT,
   created_at TEXT NOT NULL,
+  updated_at TEXT,
+  owner_device_id TEXT,
   is_completed INTEGER NOT NULL DEFAULT 0,
   is_favorite INTEGER NOT NULL DEFAULT 0
 );
@@ -64,11 +66,26 @@ CREATE TABLE IF NOT EXISTS route_steps (
   FOREIGN KEY (hold_id) REFERENCES holds(id) ON DELETE SET NULL
 );
 
+CREATE TABLE IF NOT EXISTS cloud_settings (
+  key TEXT PRIMARY KEY NOT NULL,
+  value TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS sync_queue (
+  id TEXT PRIMARY KEY NOT NULL,
+  entity_type TEXT NOT NULL,
+  entity_id TEXT NOT NULL,
+  action TEXT NOT NULL,
+  payload_json TEXT,
+  created_at TEXT NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_holds_wall_id ON holds(wall_id);
 CREATE INDEX IF NOT EXISTS idx_routes_type ON routes(type);
 CREATE INDEX IF NOT EXISTS idx_routes_grade_font ON routes(grade_font);
 CREATE INDEX IF NOT EXISTS idx_route_steps_route_id_order ON route_steps(route_id, step_order);
 CREATE INDEX IF NOT EXISTS idx_route_steps_hold_id ON route_steps(hold_id);
+CREATE INDEX IF NOT EXISTS idx_sync_queue_created_at ON sync_queue(created_at);
 `;
 
 async function writeSeedPhoto(
@@ -265,6 +282,12 @@ async function runMigrations(db: SQLiteDatabase): Promise<void> {
     await db.execAsync(
       'ALTER TABLE routes ADD COLUMN is_favorite INTEGER NOT NULL DEFAULT 0;'
     );
+  }
+  if (!routeCols.some((col) => col.name === 'owner_device_id')) {
+    await db.execAsync('ALTER TABLE routes ADD COLUMN owner_device_id TEXT;');
+  }
+  if (!routeCols.some((col) => col.name === 'updated_at')) {
+    await db.execAsync('ALTER TABLE routes ADD COLUMN updated_at TEXT;');
   }
   await db.execAsync(
     'CREATE INDEX IF NOT EXISTS idx_routes_setter_name ON routes(setter_name);'

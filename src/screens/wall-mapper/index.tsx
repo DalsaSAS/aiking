@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -11,6 +11,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
 import { useRouter } from 'expo-router';
+import { queueAndPushHoldsReplace } from '@/cloud/sync-service';
 import {
   WallCanvas,
   type CanvasTool,
@@ -48,6 +49,15 @@ export function WallMapperScreen() {
   );
   const [selectedHoldId, setSelectedHoldId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const holdsDirtyRef = useRef(false);
+
+  useEffect(() => {
+    return () => {
+      if (holdsDirtyRef.current) {
+        void queueAndPushHoldsReplace();
+      }
+    };
+  }, []);
 
   const holdScale = useMemo(() => computeWallHoldScale(holds), [holds]);
 
@@ -120,6 +130,7 @@ export function WallMapperScreen() {
         );
         try {
           await updateHold(updated);
+          holdsDirtyRef.current = true;
         } catch (error) {
           console.error('Errore aggiornamento raggio presa:', error);
         }
@@ -157,6 +168,7 @@ export function WallMapperScreen() {
         });
         setHolds((prev) => [...prev, created]);
         setSelectedHoldId(created.id);
+        holdsDirtyRef.current = true;
         await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
       } catch (error) {
         const message =
@@ -203,6 +215,7 @@ export function WallMapperScreen() {
         });
         setHolds((prev) => [...prev, created]);
         setSelectedHoldId(created.id);
+        holdsDirtyRef.current = true;
         await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
       } catch (error) {
         const message =
@@ -232,6 +245,7 @@ export function WallMapperScreen() {
             void (async () => {
               try {
                 await deleteHold(targetId);
+                holdsDirtyRef.current = true;
                 setHolds((prev) => prev.filter((item) => item.id !== targetId));
                 setSelectedHoldId(null);
                 await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);

@@ -8,6 +8,8 @@ import {
   WALL_STORAGE_DIR,
 } from '@/constants';
 import type {
+  CloudRole,
+  CloudSettings,
   FontGrade,
   FootRule,
   Hold,
@@ -20,6 +22,9 @@ import type {
   RouteWithSteps,
   StepLimb,
   StepRole,
+  SyncActionType,
+  SyncEntityType,
+  SyncQueueItem,
   Wall,
   WallBackupPayload,
 } from '@/types/climbing';
@@ -59,6 +64,8 @@ interface RouteRow {
   setter_name: string | null;
   notes: string | null;
   created_at: string;
+  updated_at: string | null;
+  owner_device_id: string | null;
   is_completed: number;
   is_favorite: number;
 }
@@ -119,6 +126,10 @@ function mapRouteRow(row: RouteRow): Route {
     ...(row.setter_name !== null ? { setterName: row.setter_name } : {}),
     ...(row.notes !== null ? { notes: row.notes } : {}),
     createdAt: row.created_at,
+    ...(row.updated_at !== null ? { updatedAt: row.updated_at } : {}),
+    ...(row.owner_device_id !== null
+      ? { ownerDeviceId: row.owner_device_id }
+      : {}),
     isCompleted: Boolean(row.is_completed),
     isFavorite: Boolean(row.is_favorite),
   };
@@ -398,7 +409,7 @@ export async function listRoutes(
 
   const whereSql = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
   const rows = await db.getAllAsync<RouteRow>(
-    `SELECT id, type, name, grade_font, secondary_grade_font, foot_rule, setter_name, notes, created_at, is_completed, is_favorite FROM routes ${whereSql} ORDER BY created_at DESC`,
+    `SELECT id, type, name, grade_font, secondary_grade_font, foot_rule, setter_name, notes, created_at, updated_at, owner_device_id, is_completed, is_favorite FROM routes ${whereSql} ORDER BY created_at DESC`,
     params
   );
 
@@ -409,7 +420,7 @@ export async function listRoutes(
 export async function getRouteWithSteps(id: string): Promise<RouteWithSteps | null> {
   const db = await getDatabase();
   const routeRow = await db.getFirstAsync<RouteRow>(
-    'SELECT id, type, name, grade_font, secondary_grade_font, foot_rule, setter_name, notes, created_at, is_completed, is_favorite FROM routes WHERE id = ?',
+    'SELECT id, type, name, grade_font, secondary_grade_font, foot_rule, setter_name, notes, created_at, updated_at, owner_device_id, is_completed, is_favorite FROM routes WHERE id = ?',
     [id]
   );
 
@@ -434,15 +445,17 @@ async function persistRouteWithSteps(
   steps: Array<Omit<RouteStep, 'id' | 'routeId'> & { id?: string }>
 ): Promise<RouteWithSteps> {
   const routeId = route.id ?? createId();
-  const createdAt = route.createdAt ?? new Date().toISOString();
+  const nowIso = new Date().toISOString();
+  const createdAt = route.createdAt ?? nowIso;
+  const updatedAt = route.updatedAt ?? nowIso;
 
   const trimmedSetter = route.setterName?.trim();
   const hasIsCompleted = route.isCompleted !== undefined ? 1 : 0;
   const hasIsFavorite = route.isFavorite !== undefined ? 1 : 0;
 
   await db.runAsync(
-    `INSERT INTO routes (id, type, name, grade_font, secondary_grade_font, foot_rule, setter_name, notes, created_at, is_completed, is_favorite)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `INSERT INTO routes (id, type, name, grade_font, secondary_grade_font, foot_rule, setter_name, notes, created_at, updated_at, owner_device_id, is_completed, is_favorite)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(id) DO UPDATE SET
        type = excluded.type,
        name = excluded.name,
@@ -451,6 +464,8 @@ async function persistRouteWithSteps(
        foot_rule = excluded.foot_rule,
        setter_name = excluded.setter_name,
        notes = excluded.notes,
+       updated_at = excluded.updated_at,
+       owner_device_id = COALESCE(routes.owner_device_id, excluded.owner_device_id),
        is_completed = CASE WHEN ? = 1 THEN excluded.is_completed ELSE routes.is_completed END,
        is_favorite = CASE WHEN ? = 1 THEN excluded.is_favorite ELSE routes.is_favorite END`,
     [
@@ -463,6 +478,8 @@ async function persistRouteWithSteps(
       trimmedSetter && trimmedSetter.length > 0 ? trimmedSetter : null,
       route.notes ?? null,
       createdAt,
+      updatedAt,
+      route.ownerDeviceId ?? null,
       route.isCompleted ? 1 : 0,
       route.isFavorite ? 1 : 0,
       hasIsCompleted,
@@ -473,7 +490,10 @@ async function persistRouteWithSteps(
   const savedStatus = await db.getFirstAsync<{
     is_completed: number;
     is_favorite: number;
-  }>('SELECT is_completed, is_favorite FROM routes WHERE id = ?', [routeId]);
+    owner_device_id: string | null;
+  }>('SELECT is_completed, is_favorite, owner_device_id FROM routes WHERE id = ?', [
+    routeId,
+  ]);
 
   await db.runAsync('DELETE FROM route_steps WHERE route_id = ?', [routeId]);
 
@@ -526,6 +546,10 @@ async function persistRouteWithSteps(
       : {}),
     ...(route.notes !== undefined ? { notes: route.notes } : {}),
     createdAt,
+    updatedAt,
+    ...(savedStatus?.owner_device_id
+      ? { ownerDeviceId: savedStatus.owner_device_id }
+      : {}),
     isCompleted: Boolean(savedStatus?.is_completed),
     isFavorite: Boolean(savedStatus?.is_favorite),
     steps: resolvedSteps,
@@ -603,7 +627,7 @@ export async function exportFullBackupJson(): Promise<string> {
   const { primary: wall, secondary: secondaryWall } = await getWalls();
   const holds = await listHolds();
   const routeRows = await db.getAllAsync<RouteRow>(
-    'SELECT id, type, name, grade_font, secondary_grade_font, foot_rule, setter_name, notes, created_at, is_completed, is_favorite FROM routes ORDER BY created_at DESC'
+    'SELECT id, type, name, grade_font, secondary_grade_font, foot_rule, setter_name, notes, created_at, updated_at, owner_device_id, is_completed, is_favorite FROM routes ORDER BY created_at DESC'
   );
   const stepRows = await db.getAllAsync<RouteStepRow>(
     'SELECT id, route_id, wall_id, step_order, hold_id, freehand_path_json, role, top_grade, limb, match_rule, note FROM route_steps ORDER BY route_id ASC, step_order ASC'
@@ -855,4 +879,375 @@ export async function importSingleRouteJson(
       steps
     )
   );
+}
+
+// ============================================================================
+// Cloud Settings, Offline Sync Queue & Non-Destructive Cloud Merge Helpers
+// ============================================================================
+
+export async function listAllRoutesWithSteps(): Promise<RouteWithSteps[]> {
+  const db = await getDatabase();
+  const routeRows = await db.getAllAsync<RouteRow>(
+    'SELECT id, type, name, grade_font, secondary_grade_font, foot_rule, setter_name, notes, created_at, updated_at, owner_device_id, is_completed, is_favorite FROM routes ORDER BY created_at DESC'
+  );
+  const stepRows = await db.getAllAsync<RouteStepRow>(
+    'SELECT id, route_id, wall_id, step_order, hold_id, freehand_path_json, role, top_grade, limb, match_rule, note FROM route_steps ORDER BY route_id ASC, step_order ASC'
+  );
+
+  const stepsByRoute = new Map<string, RouteStep[]>();
+  for (const row of stepRows) {
+    const step = mapRouteStepRow(row);
+    const list = stepsByRoute.get(step.routeId);
+    if (list) {
+      list.push(step);
+    } else {
+      stepsByRoute.set(step.routeId, [step]);
+    }
+  }
+
+  return routeRows.map((row) => {
+    const route = mapRouteRow(row);
+    return {
+      ...route,
+      steps: stepsByRoute.get(route.id) ?? [],
+    };
+  });
+}
+
+export async function readWallPhotoForCloud(
+  uri?: string
+): Promise<{ imageBase64?: string; imageExtension?: string }> {
+  return readWallPhotoBase64(uri);
+}
+
+export async function getCloudSettings(): Promise<CloudSettings> {
+  const db = await getDatabase();
+  const rows = await db.getAllAsync<{ key: string; value: string }>(
+    'SELECT key, value FROM cloud_settings'
+  );
+  const map = new Map(rows.map((r) => [r.key, r.value]));
+
+  let deviceId = map.get('device_id')?.trim();
+  if (!deviceId) {
+    deviceId = createId();
+    await db.runAsync(
+      'INSERT OR REPLACE INTO cloud_settings (key, value) VALUES (?, ?)',
+      ['device_id', deviceId]
+    );
+  }
+
+  const rawRole = map.get('role');
+  const role: CloudRole =
+    rawRole === 'admin' || rawRole === 'friend' ? rawRole : 'viewer';
+
+  return {
+    deviceId,
+    pin: map.get('pin') ?? '',
+    role,
+    defaultSetterName: map.get('default_setter_name') ?? '',
+    lastSyncedAt: map.get('last_synced_at') || null,
+  };
+}
+
+export async function saveCloudSettingsPatch(
+  patch: Partial<Omit<CloudSettings, 'deviceId'>>
+): Promise<CloudSettings> {
+  await withDbTransaction(async (db) => {
+    const entries: Array<[string, string]> = [];
+    if (patch.pin !== undefined) {
+      entries.push(['pin', patch.pin]);
+    }
+    if (patch.role !== undefined) {
+      entries.push(['role', patch.role]);
+    }
+    if (patch.defaultSetterName !== undefined) {
+      entries.push(['default_setter_name', patch.defaultSetterName.trim()]);
+    }
+    if (patch.lastSyncedAt !== undefined) {
+      entries.push(['last_synced_at', patch.lastSyncedAt ?? '']);
+    }
+    for (const [k, v] of entries) {
+      await db.runAsync(
+        'INSERT OR REPLACE INTO cloud_settings (key, value) VALUES (?, ?)',
+        [k, v]
+      );
+    }
+  });
+  return getCloudSettings();
+}
+
+export async function enqueueSyncItem(item: {
+  entityType: SyncEntityType;
+  entityId: string;
+  action: SyncActionType;
+  payloadJson?: string | null;
+}): Promise<void> {
+  const now = new Date().toISOString();
+  await withDbTransaction(async (db) => {
+    await db.runAsync(
+      'DELETE FROM sync_queue WHERE entity_type = ? AND entity_id = ?',
+      [item.entityType, item.entityId]
+    );
+    await db.runAsync(
+      'INSERT INTO sync_queue (id, entity_type, entity_id, action, payload_json, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+      [
+        createId(),
+        item.entityType,
+        item.entityId,
+        item.action,
+        item.payloadJson ?? null,
+        now,
+      ]
+    );
+  });
+}
+
+export async function listSyncQueue(): Promise<SyncQueueItem[]> {
+  const db = await getDatabase();
+  const rows = await db.getAllAsync<{
+    id: string;
+    entity_type: SyncEntityType;
+    entity_id: string;
+    action: SyncActionType;
+    payload_json: string | null;
+    created_at: string;
+  }>(
+    'SELECT id, entity_type, entity_id, action, payload_json, created_at FROM sync_queue ORDER BY created_at ASC'
+  );
+  return rows.map((r) => ({
+    id: r.id,
+    entityType: r.entity_type,
+    entityId: r.entity_id,
+    action: r.action,
+    payloadJson: r.payload_json,
+    createdAt: r.created_at,
+  }));
+}
+
+export async function getSyncQueueCount(): Promise<number> {
+  const db = await getDatabase();
+  const row = await db.getFirstAsync<{ count: number }>(
+    'SELECT COUNT(*) AS count FROM sync_queue'
+  );
+  return row?.count ?? 0;
+}
+
+export async function removeSyncQueueItem(id: string): Promise<void> {
+  const db = await getDatabase();
+  await db.runAsync('DELETE FROM sync_queue WHERE id = ?', [id]);
+}
+
+export interface CloudPullBatch {
+  walls: Array<{
+    id: number;
+    name: string;
+    imageWidth: number;
+    imageHeight: number;
+    updatedAt: string;
+    deletedAt: string | null;
+    imageBase64?: string;
+    imageExtension?: string;
+  }>;
+  holds: Array<{
+    id: string;
+    wallId: number;
+    shapeType: 'circle' | 'polygon';
+    geometry: HoldGeometry;
+    label?: string;
+    deletedAt: string | null;
+  }>;
+  routes: Array<{
+    route: RouteWithSteps;
+    deletedAt: string | null;
+  }>;
+}
+
+export async function applyCloudPullBatch(
+  batch: CloudPullBatch
+): Promise<{ appliedRoutes: number; removedRoutes: number; appliedHolds: number }> {
+  const wallDir = getWallDirectory();
+  const writtenPhotos = new Map<number, string>();
+  const oldPhotoUrisToDelete: string[] = [];
+
+  for (const wall of batch.walls) {
+    if (!wall.deletedAt && wall.imageBase64) {
+      const ext = normalizeImageExtension(wall.imageExtension);
+      const targetFile = new File(
+        wallDir,
+        `wall-cloud-${wall.id}-${Date.now()}${ext}`
+      );
+      targetFile.create({ intermediates: true, overwrite: true });
+      await targetFile.write(wall.imageBase64, {
+        encoding: EncodingType.Base64,
+      });
+      writtenPhotos.set(wall.id, targetFile.uri);
+    }
+  }
+
+  let appliedRoutes = 0;
+  let removedRoutes = 0;
+  let appliedHolds = 0;
+
+  try {
+    await withDbTransaction(async (db) => {
+      const pendingRows = await db.getAllAsync<{
+        entity_type: string;
+        entity_id: string;
+      }>('SELECT entity_type, entity_id FROM sync_queue');
+      const pendingRouteIds = new Set(
+        pendingRows
+          .filter((r) => r.entity_type === 'route')
+          .map((r) => r.entity_id)
+      );
+      const hasPendingHolds = pendingRows.some((r) => r.entity_type === 'holds');
+
+      // 1. Apply walls
+      for (const wall of batch.walls) {
+        const existing = await db.getFirstAsync<WallRow>(
+          'SELECT id, name, image_uri, image_width, image_height, updated_at FROM wall WHERE id = ?',
+          [wall.id]
+        );
+        if (wall.deletedAt) {
+          if (existing && wall.id === WALL_SECONDARY_ID) {
+            if (existing.image_uri) {
+              oldPhotoUrisToDelete.push(existing.image_uri);
+            }
+            await db.runAsync('DELETE FROM wall WHERE id = ?', [wall.id]);
+          }
+          continue;
+        }
+
+        const newUri = writtenPhotos.get(wall.id) ?? existing?.image_uri ?? '';
+        if (existing) {
+          if (
+            writtenPhotos.has(wall.id) &&
+            existing.image_uri &&
+            existing.image_uri !== newUri
+          ) {
+            oldPhotoUrisToDelete.push(existing.image_uri);
+          }
+          await db.runAsync(
+            'UPDATE wall SET name = ?, image_uri = ?, image_width = ?, image_height = ?, updated_at = ? WHERE id = ?',
+            [
+              wall.name,
+              newUri,
+              wall.imageWidth,
+              wall.imageHeight,
+              wall.updatedAt,
+              wall.id,
+            ]
+          );
+        } else {
+          await db.runAsync(
+            'INSERT INTO wall (id, name, image_uri, image_width, image_height, updated_at) VALUES (?, ?, ?, ?, ?, ?)',
+            [
+              wall.id,
+              wall.name,
+              newUri,
+              wall.imageWidth,
+              wall.imageHeight,
+              wall.updatedAt,
+            ]
+          );
+        }
+      }
+
+      // 2. Apply holds (skip if admin has unsynced local hold changes pending)
+      if (!hasPendingHolds) {
+        for (const hold of batch.holds) {
+          if (hold.deletedAt) {
+            await db.runAsync('DELETE FROM holds WHERE id = ?', [hold.id]);
+          } else {
+            await db.runAsync(
+              `INSERT INTO holds (id, wall_id, shape_type, geometry_json, label)
+               VALUES (?, ?, ?, ?, ?)
+               ON CONFLICT(id) DO UPDATE SET
+                 wall_id = excluded.wall_id,
+                 shape_type = excluded.shape_type,
+                 geometry_json = excluded.geometry_json,
+                 label = excluded.label`,
+              [
+                hold.id,
+                hold.wallId,
+                hold.shapeType,
+                JSON.stringify(hold.geometry),
+                hold.label ?? null,
+              ]
+            );
+            appliedHolds += 1;
+          }
+        }
+      }
+
+      const holdRows = await db.getAllAsync<{ id: string }>(
+        'SELECT id FROM holds'
+      );
+      const validHoldIds = new Set(holdRows.map((h) => h.id));
+
+      // 3. Apply routes (preserving local is_completed / is_favorite!)
+      for (const entry of batch.routes) {
+        const routeId = entry.route.id;
+        if (pendingRouteIds.has(routeId)) {
+          continue;
+        }
+        if (entry.deletedAt) {
+          const res = await db.runAsync('DELETE FROM routes WHERE id = ?', [
+            routeId,
+          ]);
+          if (res.changes > 0) {
+            removedRoutes += 1;
+          }
+          continue;
+        }
+
+        const sanitizedSteps = entry.route.steps.map((step) => ({
+          ...step,
+          holdId:
+            step.holdId && validHoldIds.has(step.holdId) ? step.holdId : null,
+        }));
+
+        // Pass isCompleted & isFavorite as undefined so persistRouteWithSteps
+        // keeps existing local flags untouched and defaults new routes to 0!
+        await persistRouteWithSteps(
+          db,
+          {
+            id: entry.route.id,
+            type: entry.route.type,
+            name: entry.route.name,
+            gradeFont: entry.route.gradeFont,
+            ...(entry.route.secondaryGradeFont !== undefined
+              ? { secondaryGradeFont: entry.route.secondaryGradeFont }
+              : {}),
+            footRule: entry.route.footRule,
+            ...(entry.route.setterName !== undefined
+              ? { setterName: entry.route.setterName }
+              : {}),
+            ...(entry.route.notes !== undefined
+              ? { notes: entry.route.notes }
+              : {}),
+            createdAt: entry.route.createdAt,
+            ...(entry.route.updatedAt !== undefined
+              ? { updatedAt: entry.route.updatedAt }
+              : {}),
+            ...(entry.route.ownerDeviceId !== undefined
+              ? { ownerDeviceId: entry.route.ownerDeviceId }
+              : {}),
+          },
+          sanitizedSteps
+        );
+        appliedRoutes += 1;
+      }
+    });
+
+    for (const oldUri of oldPhotoUrisToDelete) {
+      tryDeleteManagedPhoto(oldUri, wallDir.uri);
+    }
+
+    return { appliedRoutes, removedRoutes, appliedHolds };
+  } catch (error) {
+    for (const uri of writtenPhotos.values()) {
+      tryDeleteManagedPhoto(uri, wallDir.uri);
+    }
+    throw error;
+  }
 }

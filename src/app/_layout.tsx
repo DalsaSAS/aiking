@@ -16,6 +16,7 @@ import {
 } from 'expo-router/react-navigation';
 import Stack from 'expo-router/stack';
 import * as ScreenOrientation from 'expo-screen-orientation';
+import { syncWithCloud } from '@/cloud/sync-service';
 import { initDatabase } from '@/db/database';
 import { useThemeColors } from '@/theme';
 
@@ -31,6 +32,7 @@ export default function RootLayout() {
     initDatabase()
       .then(() => {
         setDbReady(true);
+        void syncWithCloud(false);
       })
       .catch((error) => {
         const message =

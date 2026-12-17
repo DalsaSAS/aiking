@@ -14,10 +14,19 @@ import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
 import * as ImagePicker from 'expo-image-picker';
 import { useFocusEffect, useRouter } from 'expo-router';
+import { isCloudConfigured } from '@/cloud/config';
+import { canManageWallAndHolds } from '@/cloud/permissions';
+import {
+  queueAndPushSecondaryWallDelete,
+  queueAndPushWallUpsert,
+} from '@/cloud/sync-service';
+import { CloudSyncCard } from '@/components/cloud-sync-card';
 import { WALL_PRIMARY_ID, WALL_SECONDARY_ID } from '@/constants';
 import {
   deleteSecondaryWall,
   exportFullBackupJson,
+  getCloudSettings,
+  getSyncQueueCount,
   getWalls,
   importFullBackupJson,
   listHolds,
@@ -37,7 +46,7 @@ import {
   WallIcon,
 } from '@/screens/shared/icons';
 import { useThemeColors } from '@/theme';
-import type { Wall } from '@/types/climbing';
+import type { CloudSettings, Wall } from '@/types/climbing';
 
 const ACCENT_SKY = '#0EA5E9';
 const ACCENT_ORANGE = '#F97316';
@@ -53,22 +62,35 @@ export function WallSettingsScreen() {
   const [holdCount, setHoldCount] = useState(0);
   const [boulderCount, setBoulderCount] = useState(0);
   const [giroCount, setGiroCount] = useState(0);
+  const [cloudSettings, setCloudSettings] = useState<CloudSettings | null>(null);
+  const [pendingSyncCount, setPendingSyncCount] = useState(0);
   const [loading, setLoading] = useState(true);
   const [busyLabel, setBusyLabel] = useState<string | null>(null);
 
   const loadStats = useCallback(async () => {
     try {
-      const [{ primary, secondary }, holds, boulders, giri] = await Promise.all([
+      const [
+        { primary, secondary },
+        holds,
+        boulders,
+        giri,
+        settings,
+        pendingCount,
+      ] = await Promise.all([
         getWalls(),
         listHolds(),
         listRoutes('boulder'),
         listRoutes('giro'),
+        getCloudSettings(),
+        getSyncQueueCount(),
       ]);
       setWall(primary);
       setSecondaryWall(secondary);
       setHoldCount(holds.length);
       setBoulderCount(boulders.length);
       setGiroCount(giri.length);
+      setCloudSettings(settings);
+      setPendingSyncCount(pendingCount);
     } catch (error) {
       console.error('Errore caricamento stato muro:', error);
     } finally {
@@ -104,6 +126,7 @@ export function WallSettingsScreen() {
           setWall(saved);
         }
         await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+        void queueAndPushWallUpsert(targetWallId);
         await loadStats();
       } catch (error) {
         const message =
@@ -164,8 +187,24 @@ export function WallSettingsScreen() {
     [savePickedAsset]
   );
 
+  const canEditWall = canManageWallAndHolds(
+    cloudSettings ?? { role: 'viewer' },
+    isCloudConfigured()
+  );
+
+  const requireAdminWallAlert = useCallback(() => {
+    Alert.alert(
+      'Solo Admin',
+      'Per cambiare le foto del muro o mappare le prese inserisci prima il PIN Admin nella sezione Cloud Condiviso.'
+    );
+  }, []);
+
   const handleChangeWallPhoto = useCallback(
     (targetWallId: number = WALL_PRIMARY_ID) => {
+      if (!canEditWall) {
+        requireAdminWallAlert();
+        return;
+      }
       const title =
         targetWallId === WALL_SECONDARY_ID
           ? 'Foto Muro Secondario (a destra)'
@@ -186,10 +225,14 @@ export function WallSettingsScreen() {
         },
       ]);
     },
-    [pickFromCamera, pickFromGallery]
+    [canEditWall, pickFromCamera, pickFromGallery, requireAdminWallAlert]
   );
 
   const handleRemoveSecondaryWall = useCallback(() => {
+    if (!canEditWall) {
+      requireAdminWallAlert();
+      return;
+    }
     Alert.alert(
       'Rimuovi muro secondario',
       'Vuoi rimuovere il secondo muro e le eventuali prese/mosse su di esso?',
@@ -204,6 +247,7 @@ export function WallSettingsScreen() {
               try {
                 await deleteSecondaryWall();
                 setSecondaryWall(null);
+                void queueAndPushSecondaryWallDelete();
                 await loadStats();
               } catch (error) {
                 const message =
@@ -219,9 +263,13 @@ export function WallSettingsScreen() {
         },
       ]
     );
-  }, [loadStats]);
+  }, [canEditWall, loadStats, requireAdminWallAlert]);
 
   const handleOpenWallMapper = useCallback(() => {
+    if (!canEditWall) {
+      requireAdminWallAlert();
+      return;
+    }
     if (!wall || !wall.imageUri) {
       Alert.alert(
         'Foto muro mancante',
@@ -230,7 +278,7 @@ export function WallSettingsScreen() {
       return;
     }
     router.push('/wall-mapper');
-  }, [router, wall]);
+  }, [canEditWall, requireAdminWallAlert, router, wall]);
 
   const handleExportBackup = useCallback(async () => {
     setBusyLabel('Esportazione backup...');
@@ -552,6 +600,14 @@ export function WallSettingsScreen() {
           </Text>
         </View>
       ) : null}
+
+      {/* Cloud Condiviso Card */}
+      <CloudSyncCard
+        settings={cloudSettings}
+        pendingCount={pendingSyncCount}
+        disabled={isBusy}
+        onSettingsUpdated={loadStats}
+      />
 
       {/* Grouped Action Card: GESTIONE MURO */}
       <View style={styles.sectionBlock}>

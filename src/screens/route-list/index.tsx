@@ -12,6 +12,9 @@ import {
 import { FlashList, type ListRenderItem } from '@shopify/flash-list';
 import * as Haptics from 'expo-haptics';
 import { useFocusEffect, useRouter } from 'expo-router';
+import { isCloudConfigured } from '@/cloud/config';
+import { canCreateRoute, canModifyRoute } from '@/cloud/permissions';
+import { queueAndPushRouteDelete, syncWithCloud } from '@/cloud/sync-service';
 import { GradeFilterBar } from '@/components/grade-filter-bar';
 import { RouteCard } from '@/components/route-card';
 import { SetterFilterBar } from '@/components/setter-filter-bar';
@@ -19,6 +22,7 @@ import { getDatabase } from '@/db/database';
 import {
   deleteRoute,
   exportSingleRouteJson,
+  getCloudSettings,
   getWall,
   listRoutes,
   listSetters,
@@ -28,7 +32,13 @@ import {
 import { CloseIcon, FilterIcon, SearchIcon } from '@/screens/shared/icons';
 import { shareJsonFile } from '@/screens/shared/file-share';
 import { useThemeColors } from '@/theme';
-import type { FontGrade, Route, RouteType, Wall } from '@/types/climbing';
+import type {
+  CloudSettings,
+  FontGrade,
+  Route,
+  RouteType,
+  Wall,
+} from '@/types/climbing';
 
 export interface RouteListScreenProps {
   type: RouteType;
@@ -74,6 +84,7 @@ export function RouteListScreen({ type }: RouteListScreenProps) {
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
+  const [cloudSettings, setCloudSettings] = useState<CloudSettings | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
@@ -83,17 +94,27 @@ export function RouteListScreen({ type }: RouteListScreenProps) {
         setRefreshing(true);
       }
       try {
-        const [currentWall, filteredRoutes, counts, availableSetters] =
-          await Promise.all([
-            getWall(),
-            listRoutes(type, selectedGrade, searchQuery, selectedSetter),
-            fetchStepCountsByRoute(),
-            listSetters(type),
-          ]);
+        if (isRefresh && isCloudConfigured()) {
+          await syncWithCloud(false);
+        }
+        const [
+          currentWall,
+          filteredRoutes,
+          counts,
+          availableSetters,
+          settings,
+        ] = await Promise.all([
+          getWall(),
+          listRoutes(type, selectedGrade, searchQuery, selectedSetter),
+          fetchStepCountsByRoute(),
+          listSetters(type),
+          getCloudSettings(),
+        ]);
         setWall(currentWall);
         setRoutes(filteredRoutes);
         setStepCounts(counts);
         setSetters(availableSetters);
+        setCloudSettings(settings);
         if (
           selectedSetter &&
           !availableSetters.some(
@@ -138,6 +159,19 @@ export function RouteListScreen({ type }: RouteListScreenProps) {
     [statusFilter]
   );
 
+  const promptNeedPin = useCallback(
+    (message: string) => {
+      Alert.alert('PIN richiesto', message, [
+        { text: 'Annulla', style: 'cancel' },
+        {
+          text: 'Vai a Muro',
+          onPress: () => router.navigate('/(tabs)/wall'),
+        },
+      ]);
+    },
+    [router]
+  );
+
   const handleCreateNew = useCallback(() => {
     if (!wall || !wall.imageUri) {
       Alert.alert(
@@ -153,14 +187,32 @@ export function RouteListScreen({ type }: RouteListScreenProps) {
       );
       return;
     }
+    if (
+      !canCreateRoute(cloudSettings ?? { role: 'viewer' }, isCloudConfigured())
+    ) {
+      promptNeedPin(
+        'Inserisci il PIN del gruppo nella scheda Muro & Backup per creare nuovi tracciati condivisi.'
+      );
+      return;
+    }
     router.push({ pathname: '/route-editor', params: { type } });
-  }, [router, type, wall]);
+  }, [cloudSettings, promptNeedPin, router, type, wall]);
 
   const handleEditRoute = useCallback(
     (id: string) => {
+      const target = routes.find((r) => r.id === id);
+      const settings = cloudSettings ?? { role: 'viewer' as const, deviceId: '' };
+      if (target && !canModifyRoute(target, settings, isCloudConfigured())) {
+        promptNeedPin(
+          settings.role === 'viewer'
+            ? 'Inserisci il PIN del gruppo in Muro & Backup per modificare i tuoi tracciati.'
+            : 'Puoi modificare solo i tracciati creati da questo telefono (o con PIN Admin).'
+        );
+        return;
+      }
       router.push({ pathname: '/route-editor', params: { id } });
     },
-    [router]
+    [cloudSettings, promptNeedPin, router, routes]
   );
 
   const handleShareJson = useCallback(
@@ -185,6 +237,15 @@ export function RouteListScreen({ type }: RouteListScreenProps) {
   const handleDeleteRoute = useCallback(
     (id: string) => {
       const target = routes.find((r) => r.id === id);
+      const settings = cloudSettings ?? { role: 'viewer' as const, deviceId: '' };
+      if (target && !canModifyRoute(target, settings, isCloudConfigured())) {
+        promptNeedPin(
+          settings.role === 'viewer'
+            ? 'Inserisci il PIN del gruppo in Muro & Backup per eliminare i tuoi tracciati.'
+            : 'Puoi eliminare solo i tracciati creati da questo telefono (o con PIN Admin).'
+        );
+        return;
+      }
       Alert.alert(
         'Elimina tracciato',
         `Vuoi eliminare definitivamente "${target?.name ?? 'questo tracciato'}"?`,
@@ -197,6 +258,7 @@ export function RouteListScreen({ type }: RouteListScreenProps) {
               void (async () => {
                 try {
                   await deleteRoute(id);
+                  void queueAndPushRouteDelete(id);
                   await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
                   await loadData(false);
                 } catch (error) {
@@ -212,7 +274,7 @@ export function RouteListScreen({ type }: RouteListScreenProps) {
         ]
       );
     },
-    [loadData, routes]
+    [cloudSettings, loadData, promptNeedPin, routes]
   );
 
   const handleToggleCompleted = useCallback(

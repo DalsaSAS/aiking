@@ -16,6 +16,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
 import { useLocalSearchParams, useRouter } from 'expo-router';
+import { queueAndPushRouteUpsert } from '@/cloud/sync-service';
 import { StepRuleForm } from '@/components/step-rule-editor-modal';
 import { WallCanvas, type CanvasTool } from '@/components/wall-canvas';
 import {
@@ -28,6 +29,7 @@ import {
   getDefaultFootRule,
 } from '@/constants';
 import {
+  getCloudSettings,
   getRouteWithSteps,
   getWalls,
   listHolds,
@@ -94,6 +96,12 @@ export function RouteEditorScreen() {
   const [existingCreatedAt, setExistingCreatedAt] = useState<string | undefined>(
     undefined
   );
+  const [existingOwnerDeviceId, setExistingOwnerDeviceId] = useState<
+    string | undefined
+  >(undefined);
+  const [localDeviceId, setLocalDeviceId] = useState<string | undefined>(
+    undefined
+  );
 
   const [routeType, setRouteType] = useState<RouteType>(initialType);
   const [name, setName] = useState('');
@@ -129,11 +137,12 @@ export function RouteEditorScreen() {
     let active = true;
     void (async () => {
       try {
-        const [{ primary, secondary }, wallHolds, existingRoute] =
+        const [{ primary, secondary }, wallHolds, existingRoute, cloudSettings] =
           await Promise.all([
             getWalls(),
             listHolds(),
             routeIdParam ? getRouteWithSteps(routeIdParam) : Promise.resolve(null),
+            getCloudSettings(),
           ]);
 
         if (!active) {
@@ -143,10 +152,12 @@ export function RouteEditorScreen() {
         setWall(primary);
         setSecondaryWall(secondary);
         setHolds(wallHolds);
+        setLocalDeviceId(cloudSettings.deviceId);
 
         if (existingRoute) {
           setExistingId(existingRoute.id);
           setExistingCreatedAt(existingRoute.createdAt);
+          setExistingOwnerDeviceId(existingRoute.ownerDeviceId);
           setRouteType(existingRoute.type);
           setName(existingRoute.name);
           setGradeFont(existingRoute.gradeFont);
@@ -157,6 +168,8 @@ export function RouteEditorScreen() {
           setNotes(existingRoute.notes ?? '');
           setSteps(sortSteps(existingRoute.steps));
           setMetadataExpanded(false);
+        } else if (cloudSettings.defaultSetterName) {
+          setSetterName(cloudSettings.defaultSetterName);
         }
 
         if (wallHolds.length === 0) {
@@ -393,10 +406,12 @@ export function RouteEditorScreen() {
     try {
       const trimmedSetter = setterName.trim();
       const trimmedNotes = notes.trim();
-      await saveRouteWithSteps(
+      const resolvedOwner = existingId ? existingOwnerDeviceId : localDeviceId;
+      const savedRoute = await saveRouteWithSteps(
         {
           ...(existingId ? { id: existingId } : {}),
           ...(existingCreatedAt ? { createdAt: existingCreatedAt } : {}),
+          ...(resolvedOwner ? { ownerDeviceId: resolvedOwner } : {}),
           type: routeType,
           name: trimmedName,
           gradeFont,
@@ -424,6 +439,7 @@ export function RouteEditorScreen() {
           ...(step.note !== undefined ? { note: step.note } : {}),
         }))
       );
+      void queueAndPushRouteUpsert(savedRoute.id);
       await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       router.back();
     } catch (error) {
@@ -438,8 +454,10 @@ export function RouteEditorScreen() {
   }, [
     existingCreatedAt,
     existingId,
+    existingOwnerDeviceId,
     footRule,
     gradeFont,
+    localDeviceId,
     name,
     notes,
     routeType,
