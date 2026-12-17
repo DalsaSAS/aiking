@@ -43,7 +43,9 @@ CREATE TABLE IF NOT EXISTS routes (
   foot_rule TEXT NOT NULL CHECK (foot_rule IN ('obligated', 'free', 'marked_only')),
   setter_name TEXT,
   notes TEXT,
-  created_at TEXT NOT NULL
+  created_at TEXT NOT NULL,
+  is_completed INTEGER NOT NULL DEFAULT 0,
+  is_favorite INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS route_steps (
@@ -172,7 +174,7 @@ async function seedIfEmpty(db: SQLiteDatabase): Promise<void> {
 
     for (const route of seed.routes) {
       await db.runAsync(
-        'INSERT INTO routes (id, type, name, grade_font, secondary_grade_font, foot_rule, setter_name, notes, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        'INSERT INTO routes (id, type, name, grade_font, secondary_grade_font, foot_rule, setter_name, notes, created_at, is_completed, is_favorite) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
         [
           route.id,
           route.type,
@@ -183,6 +185,8 @@ async function seedIfEmpty(db: SQLiteDatabase): Promise<void> {
           route.setterName ?? null,
           route.notes ?? null,
           route.createdAt,
+          route.isCompleted ? 1 : 0,
+          route.isFavorite ? 1 : 0,
         ]
       );
 
@@ -251,6 +255,16 @@ async function runMigrations(db: SQLiteDatabase): Promise<void> {
   }
   if (!routeCols.some((col) => col.name === 'secondary_grade_font')) {
     await db.execAsync('ALTER TABLE routes ADD COLUMN secondary_grade_font TEXT;');
+  }
+  if (!routeCols.some((col) => col.name === 'is_completed')) {
+    await db.execAsync(
+      'ALTER TABLE routes ADD COLUMN is_completed INTEGER NOT NULL DEFAULT 0;'
+    );
+  }
+  if (!routeCols.some((col) => col.name === 'is_favorite')) {
+    await db.execAsync(
+      'ALTER TABLE routes ADD COLUMN is_favorite INTEGER NOT NULL DEFAULT 0;'
+    );
   }
   await db.execAsync(
     'CREATE INDEX IF NOT EXISTS idx_routes_setter_name ON routes(setter_name);'

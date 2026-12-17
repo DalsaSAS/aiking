@@ -4,7 +4,7 @@ import { Pressable, ScrollView, StyleSheet, Text } from 'react-native';
 
 import { useThemeColors } from '@/theme';
 import type { FontGrade } from '@/types/climbing';
-import { FONT_GRADES } from '@/utils/font-grades';
+import { FONT_GRADES, getGradeRangeColor } from '@/utils/font-grades';
 
 export interface GradeFilterBarProps {
   selectedGrade: FontGrade | null;
@@ -39,15 +39,15 @@ export const GradeFilterBar = React.memo(function GradeFilterBar({
     >
       <Pressable
         onPress={() => handleSelect(null)}
-        hitSlop={{ top: 4, bottom: 4 }}
+        hitSlop={{ top: 6, bottom: 6 }}
         accessibilityRole="button"
         accessibilityLabel="Filtra tutti i gradi"
         accessibilityState={{ selected: isAllSelected }}
         style={({ pressed }) => [
           styles.chip,
           {
-            backgroundColor: isAllSelected ? colors.primary : colors.surface,
-            borderColor: isAllSelected ? colors.primary : colors.border,
+            backgroundColor: isAllSelected ? colors.accentCta : colors.surface,
+            borderColor: isAllSelected ? colors.accentCta : colors.border,
           },
           pressed && styles.chipPressed,
         ]}
@@ -56,11 +56,7 @@ export const GradeFilterBar = React.memo(function GradeFilterBar({
           style={[
             styles.chipText,
             {
-              color: isAllSelected
-                ? colors.scheme === 'dark'
-                  ? '#0B0F17'
-                  : '#FFFFFF'
-                : colors.text,
+              color: isAllSelected ? '#FFFFFF' : colors.text,
             },
           ]}
         >
@@ -70,19 +66,20 @@ export const GradeFilterBar = React.memo(function GradeFilterBar({
 
       {FONT_GRADES.map((grade) => {
         const isSelected = selectedGrade === grade;
+        const selectedColor = getGradeRangeColor(grade);
         return (
           <Pressable
             key={grade}
             onPress={() => handleSelect(grade)}
-            hitSlop={{ top: 4, bottom: 4 }}
+            hitSlop={{ top: 6, bottom: 6 }}
             accessibilityRole="button"
             accessibilityLabel={`Filtra grado ${grade}`}
             accessibilityState={{ selected: isSelected }}
             style={({ pressed }) => [
               styles.chip,
               {
-                backgroundColor: isSelected ? colors.primary : colors.surface,
-                borderColor: isSelected ? colors.primary : colors.border,
+                backgroundColor: isSelected ? selectedColor : colors.surface,
+                borderColor: isSelected ? selectedColor : colors.border,
               },
               pressed && styles.chipPressed,
             ]}
@@ -91,11 +88,7 @@ export const GradeFilterBar = React.memo(function GradeFilterBar({
               style={[
                 styles.chipText,
                 {
-                  color: isSelected
-                    ? colors.scheme === 'dark'
-                      ? '#0B0F17'
-                      : '#FFFFFF'
-                    : colors.text,
+                  color: isSelected ? '#FFFFFF' : colors.text,
                 },
               ]}
             >
@@ -113,16 +106,16 @@ const styles = StyleSheet.create({
     flexGrow: 0,
   },
   scrollContent: {
-    paddingHorizontal: 16,
-    paddingVertical: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 4,
     gap: 8,
     alignItems: 'center',
   },
   chip: {
-    minHeight: 36,
+    minHeight: 34,
     minWidth: 44,
-    paddingHorizontal: 14,
-    paddingVertical: 7,
+    paddingHorizontal: 13,
+    paddingVertical: 6,
     borderRadius: 999,
     borderWidth: 1,
     alignItems: 'center',

@@ -92,6 +92,8 @@ export interface Route {
   setterName?: string;
   notes?: string;
   createdAt: string;
+  isCompleted?: boolean;
+  isFavorite?: boolean;
 }
 
 export type RouteWithSteps = Route & {

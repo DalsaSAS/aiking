@@ -29,16 +29,16 @@
 
 ## Punti d'ingresso
 - `src/app/_layout.tsx`: root con `GestureHandlerRootView`, `SafeAreaProvider`, `ThemeProvider` (auto chiaro/scuro), bootstrap SQLite (`initDatabase`) e `Stack` su `(tabs)` + modali full-screen (`wall-mapper`, `route-editor`, `route-viewer`).
-- `src/app/(tabs)/_layout.tsx`: tab `index` (Boulder), `giri` (Giri), `wall` (Muro & Backup) con `animation: 'none'`.
+- `src/app/(tabs)/_layout.tsx`: tab `index` (Boulder), `giri` (Giri), `wall` (Muro & Backup) con tab bar scura (`#181A20`) e voce attiva rosso-corallo (`#EC1C3E`).
 
 ## Componenti e flusso principale
-1. **Inizializzazione muro (`wall-mapper` / `wall-seed.json`)**: foto reale a colori + 561 prese seed; Cerchio e Lasso adattano raggio, step e spessore alla scala reale (`computeWallHoldScale`).
-2. **Tracciatura (`route-editor` + `StepRuleForm`)**: nome, grado Font, tracciatore opzionale (`setterName`), regola piedi (`obligated` / `free` / `marked_only`); selezione prese mappate o disegno libero con numero facoltativo (`stepOrder = 0` senza numero), multi-passaggio (`3 · 14`), ruolo, arto e accoppio.
-3. **Lista & Filtri (`route-list`)**: `FlashList` filtrabile in AND per ricerca testuale, grado Font (`GradeFilterBar`) e tracciatore (`SetterFilterBar`).
-4. **Visualizzazione & Export (`route-viewer`)**: zoom/pan su UI thread, swipe orizzontale tra tracciati della stessa sezione a zoom `1×` + frecce `‹ ›`, modalità **Schermo intero** immersiva con tooltip, maschera SVG `evenodd` (~40%), layout badge anti-collisione (`layoutHoldBadges`), export PNG (`react-native-view-shot`) e backup JSON.
+1. **Inizializzazione muro (`wall-mapper` / `wall-seed.json`)**: foto muro principale + eventuale muro secondario (`wallId = 2`); Cerchio e Lasso adattano raggio, step e spessore alla scala reale (`computeWallHoldScale`).
+2. **Tracciatura (`route-editor` + `StepRuleForm`)**: nome, grado Font (con eventuale doppio top `7A-7B`), tracciatore opzionale (`setterName`), regola piedi (`obligated` / `free` / `marked_only`); selezione prese mappate o disegno libero con numero facoltativo (`stepOrder = 0` senza numero), multi-passaggio (`3 · 14`), ruolo (incluso `kneebar`), arto e accoppio.
+3. **Lista & Filtri (`route-list`)**: barra ricerca + pannello filtri collassabile in AND (stato `Tutti`/`Preferiti`/`Da chiudere`/`Chiusi`, `GradeFilterBar`, `SetterFilterBar`), CTA a pillola rossa e `FlashList` di `RouteCard` con fascia laterale/grado colorati per fascia Font (`getGradeRangeColor`) e toggle locali `Chiuso ✓` / `Preferito ♥`.
+4. **Visualizzazione & Export (`route-viewer`)**: zoom/pan su UI thread, swipe orizzontale tra tracciati della stessa sezione a zoom `1×`, controlli circolari sovrapposti al muro (Fullscreen in alto a destra e frecce laterali), maschera SVG `evenodd` (~40%), bordi sottili ed etichette senza box ancorate vicino alla presa (`layoutHoldBadges`), export PNG (`react-native-view-shot`) e backup JSON.
 
 ## Interfacce e dati chiave
-- **SQLite (`expo-sqlite`)**: `wall` (singleton), `holds` (geometrie normalizzate `0..1`), `routes` (`type`, `grade_font`, `foot_rule`, `setter_name`), `route_steps` (`step_order` dove `0` = senza numero, `hold_id` / `freehand_path_json`, `role`, `limb`, `match_rule`).
+- **SQLite (`expo-sqlite`)**: `wall` (muro principale e secondario), `holds` (geometrie normalizzate `0..1` per `wall_id`), `routes` (`type`, `grade_font`, `secondary_grade_font`, `foot_rule`, `setter_name`, `is_completed`, `is_favorite`), `route_steps` (`wall_id`, `step_order` dove `0` = senza numero, `hold_id` / `freehand_path_json`, `role` incluso `kneebar`, `top_grade`, `limb`, `match_rule`).
 
 ## Decisioni architetturali
 - **Coordinate normalizzate `0..1`**: garantiscono allineamento identico tra schermi diversi ed export PNG.

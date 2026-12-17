@@ -59,6 +59,8 @@ interface RouteRow {
   setter_name: string | null;
   notes: string | null;
   created_at: string;
+  is_completed: number;
+  is_favorite: number;
 }
 
 interface RouteStepRow {
@@ -117,6 +119,8 @@ function mapRouteRow(row: RouteRow): Route {
     ...(row.setter_name !== null ? { setterName: row.setter_name } : {}),
     ...(row.notes !== null ? { notes: row.notes } : {}),
     createdAt: row.created_at,
+    isCompleted: Boolean(row.is_completed),
+    isFavorite: Boolean(row.is_favorite),
   };
 }
 
@@ -394,7 +398,7 @@ export async function listRoutes(
 
   const whereSql = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
   const rows = await db.getAllAsync<RouteRow>(
-    `SELECT id, type, name, grade_font, secondary_grade_font, foot_rule, setter_name, notes, created_at FROM routes ${whereSql} ORDER BY created_at DESC`,
+    `SELECT id, type, name, grade_font, secondary_grade_font, foot_rule, setter_name, notes, created_at, is_completed, is_favorite FROM routes ${whereSql} ORDER BY created_at DESC`,
     params
   );
 
@@ -405,7 +409,7 @@ export async function listRoutes(
 export async function getRouteWithSteps(id: string): Promise<RouteWithSteps | null> {
   const db = await getDatabase();
   const routeRow = await db.getFirstAsync<RouteRow>(
-    'SELECT id, type, name, grade_font, secondary_grade_font, foot_rule, setter_name, notes, created_at FROM routes WHERE id = ?',
+    'SELECT id, type, name, grade_font, secondary_grade_font, foot_rule, setter_name, notes, created_at, is_completed, is_favorite FROM routes WHERE id = ?',
     [id]
   );
 
@@ -433,10 +437,12 @@ async function persistRouteWithSteps(
   const createdAt = route.createdAt ?? new Date().toISOString();
 
   const trimmedSetter = route.setterName?.trim();
+  const hasIsCompleted = route.isCompleted !== undefined ? 1 : 0;
+  const hasIsFavorite = route.isFavorite !== undefined ? 1 : 0;
 
   await db.runAsync(
-    `INSERT INTO routes (id, type, name, grade_font, secondary_grade_font, foot_rule, setter_name, notes, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `INSERT INTO routes (id, type, name, grade_font, secondary_grade_font, foot_rule, setter_name, notes, created_at, is_completed, is_favorite)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(id) DO UPDATE SET
        type = excluded.type,
        name = excluded.name,
@@ -444,7 +450,9 @@ async function persistRouteWithSteps(
        secondary_grade_font = excluded.secondary_grade_font,
        foot_rule = excluded.foot_rule,
        setter_name = excluded.setter_name,
-       notes = excluded.notes`,
+       notes = excluded.notes,
+       is_completed = CASE WHEN ? = 1 THEN excluded.is_completed ELSE routes.is_completed END,
+       is_favorite = CASE WHEN ? = 1 THEN excluded.is_favorite ELSE routes.is_favorite END`,
     [
       routeId,
       route.type,
@@ -455,8 +463,17 @@ async function persistRouteWithSteps(
       trimmedSetter && trimmedSetter.length > 0 ? trimmedSetter : null,
       route.notes ?? null,
       createdAt,
+      route.isCompleted ? 1 : 0,
+      route.isFavorite ? 1 : 0,
+      hasIsCompleted,
+      hasIsFavorite,
     ]
   );
+
+  const savedStatus = await db.getFirstAsync<{
+    is_completed: number;
+    is_favorite: number;
+  }>('SELECT is_completed, is_favorite FROM routes WHERE id = ?', [routeId]);
 
   await db.runAsync('DELETE FROM route_steps WHERE route_id = ?', [routeId]);
 
@@ -509,6 +526,8 @@ async function persistRouteWithSteps(
       : {}),
     ...(route.notes !== undefined ? { notes: route.notes } : {}),
     createdAt,
+    isCompleted: Boolean(savedStatus?.is_completed),
+    isFavorite: Boolean(savedStatus?.is_favorite),
     steps: resolvedSteps,
   };
 }
@@ -518,6 +537,40 @@ export async function saveRouteWithSteps(
   steps: Array<Omit<RouteStep, 'id' | 'routeId'> & { id?: string }>
 ): Promise<RouteWithSteps> {
   return withDbTransaction((db) => persistRouteWithSteps(db, route, steps));
+}
+
+export async function toggleRouteCompleted(id: string): Promise<boolean> {
+  return withDbTransaction(async (db) => {
+    const result = await db.runAsync(
+      'UPDATE routes SET is_completed = CASE WHEN is_completed = 0 THEN 1 ELSE 0 END WHERE id = ?',
+      [id]
+    );
+    if (result.changes === 0) {
+      throw new Error(`Tracciato non trovato: ${id}`);
+    }
+    const row = await db.getFirstAsync<{ is_completed: number }>(
+      'SELECT is_completed FROM routes WHERE id = ?',
+      [id]
+    );
+    return Boolean(row?.is_completed);
+  });
+}
+
+export async function toggleRouteFavorite(id: string): Promise<boolean> {
+  return withDbTransaction(async (db) => {
+    const result = await db.runAsync(
+      'UPDATE routes SET is_favorite = CASE WHEN is_favorite = 0 THEN 1 ELSE 0 END WHERE id = ?',
+      [id]
+    );
+    if (result.changes === 0) {
+      throw new Error(`Tracciato non trovato: ${id}`);
+    }
+    const row = await db.getFirstAsync<{ is_favorite: number }>(
+      'SELECT is_favorite FROM routes WHERE id = ?',
+      [id]
+    );
+    return Boolean(row?.is_favorite);
+  });
 }
 
 export async function deleteRoute(id: string): Promise<void> {
@@ -550,7 +603,7 @@ export async function exportFullBackupJson(): Promise<string> {
   const { primary: wall, secondary: secondaryWall } = await getWalls();
   const holds = await listHolds();
   const routeRows = await db.getAllAsync<RouteRow>(
-    'SELECT id, type, name, grade_font, secondary_grade_font, foot_rule, setter_name, notes, created_at FROM routes ORDER BY created_at DESC'
+    'SELECT id, type, name, grade_font, secondary_grade_font, foot_rule, setter_name, notes, created_at, is_completed, is_favorite FROM routes ORDER BY created_at DESC'
   );
   const stepRows = await db.getAllAsync<RouteStepRow>(
     'SELECT id, route_id, wall_id, step_order, hold_id, freehand_path_json, role, top_grade, limb, match_rule, note FROM route_steps ORDER BY route_id ASC, step_order ASC'

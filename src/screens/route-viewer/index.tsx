@@ -35,6 +35,12 @@ import {
   listRoutes,
 } from '@/db/repository';
 import { shareJsonFile } from '@/screens/shared/file-share';
+import {
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  CollapseIcon,
+  ExpandIcon,
+} from '@/screens/shared/icons';
 import { HOLD_ROLE_COLORS, useThemeColors } from '@/theme';
 import type {
   FontGrade,
@@ -430,49 +436,6 @@ export function RouteViewerScreen() {
           ) : (
             <View style={styles.titleBlock} />
           )}
-
-          {siblingRoutes.length > 1 ? (
-            <View style={styles.navArrowsRow}>
-              <Pressable
-                onPress={() => {
-                  void Haptics.selectionAsync();
-                  handleGoPrev();
-                }}
-                disabled={!hasPrev}
-                hitSlop={6}
-                accessibilityLabel="Tracciato precedente"
-                style={[
-                  styles.navArrowButton,
-                  {
-                    backgroundColor: colors.surface,
-                    borderColor: colors.border,
-                    opacity: hasPrev ? 1 : 0.35,
-                  },
-                ]}
-              >
-                <Text style={[styles.navArrowText, { color: colors.text }]}>‹</Text>
-              </Pressable>
-              <Pressable
-                onPress={() => {
-                  void Haptics.selectionAsync();
-                  handleGoNext();
-                }}
-                disabled={!hasNext}
-                hitSlop={6}
-                accessibilityLabel="Tracciato successivo"
-                style={[
-                  styles.navArrowButton,
-                  {
-                    backgroundColor: colors.surface,
-                    borderColor: colors.border,
-                    opacity: hasNext ? 1 : 0.35,
-                  },
-                ]}
-              >
-                <Text style={[styles.navArrowText, { color: colors.text }]}>›</Text>
-              </Pressable>
-            </View>
-          ) : null}
         </View>
       ) : null}
 
@@ -483,21 +446,6 @@ export function RouteViewerScreen() {
             { backgroundColor: colors.card, borderBottomColor: colors.border },
           ]}
         >
-          <Pressable
-            onPress={() => {
-              setIsFullscreen(true);
-              void Haptics.selectionAsync();
-            }}
-            style={[
-              styles.actionChip,
-              { backgroundColor: colors.surface, borderColor: colors.border },
-            ]}
-          >
-            <Text style={[styles.actionChipText, { color: colors.text }]}>
-              Schermo intero
-            </Text>
-          </Pressable>
-
           <Pressable
             onPress={() => {
               setDimmingEnabled((prev) => !prev);
@@ -615,118 +563,137 @@ export function RouteViewerScreen() {
             />
 
             {isFullscreen ? (
+              <View
+                pointerEvents="box-none"
+                style={[
+                  styles.fullscreenTitleWrapper,
+                  { top: Math.max(14, insets.top + 10) },
+                ]}
+              >
+                <View style={styles.fullscreenTitlePill}>
+                  <Text
+                    numberOfLines={1}
+                    style={styles.fullscreenTitleText}
+                  >
+                    {route.name} ·{' '}
+                    {formatRouteGrade(
+                      route.gradeFont,
+                      route.secondaryGradeFont
+                    )}
+                    {route.setterName ? ` (${route.setterName})` : ''}
+                  </Text>
+                </View>
+              </View>
+            ) : null}
+
+            <Pressable
+              onPress={() => {
+                setIsFullscreen((prev) => !prev);
+                void Haptics.selectionAsync();
+              }}
+              hitSlop={8}
+              accessibilityRole="button"
+              accessibilityLabel={
+                isFullscreen ? 'Esci da schermo intero' : 'Schermo intero'
+              }
+              style={({ pressed }) => [
+                styles.canvasCircleButton,
+                styles.fullscreenCornerButton,
+                {
+                  top: isFullscreen ? Math.max(12, insets.top + 8) : 12,
+                  opacity: pressed ? 0.72 : 1,
+                },
+              ]}
+            >
+              {isFullscreen ? (
+                <CollapseIcon size={20} color="#FFFFFF" />
+              ) : (
+                <ExpandIcon size={20} color="#FFFFFF" />
+              )}
+            </Pressable>
+
+            {siblingRoutes.length > 1 ? (
               <>
-                <View
-                  pointerEvents="box-none"
-                  style={[
-                    styles.fullscreenTopBar,
-                    { top: Math.max(12, insets.top + 8) },
+                <Pressable
+                  onPress={() => {
+                    void Haptics.selectionAsync();
+                    handleGoPrev();
+                  }}
+                  disabled={!hasPrev}
+                  hitSlop={8}
+                  accessibilityRole="button"
+                  accessibilityLabel="Tracciato precedente"
+                  style={({ pressed }) => [
+                    styles.canvasCircleButton,
+                    styles.sideArrowLeft,
+                    !hasPrev && styles.sideArrowDisabled,
+                    pressed && hasPrev && styles.sideArrowPressed,
                   ]}
                 >
-                  <View style={styles.fullscreenTitlePill}>
-                    <Text
-                      numberOfLines={1}
-                      style={styles.fullscreenTitleText}
-                    >
-                      {route.name} ·{' '}
-                      {formatRouteGrade(
-                        route.gradeFont,
-                        route.secondaryGradeFont
-                      )}
-                      {route.setterName ? ` (${route.setterName})` : ''}
-                    </Text>
-                  </View>
-
-                  <View style={styles.fullscreenControlsRight}>
-                    {siblingRoutes.length > 1 ? (
-                      <>
-                        <Pressable
-                          onPress={() => {
-                            void Haptics.selectionAsync();
-                            handleGoPrev();
-                          }}
-                          disabled={!hasPrev}
-                          hitSlop={6}
-                          style={[
-                            styles.fullscreenIconButton,
-                            !hasPrev && styles.fullscreenDisabled,
-                          ]}
-                        >
-                          <Text style={styles.fullscreenButtonText}>‹</Text>
-                        </Pressable>
-                        <Pressable
-                          onPress={() => {
-                            void Haptics.selectionAsync();
-                            handleGoNext();
-                          }}
-                          disabled={!hasNext}
-                          hitSlop={6}
-                          style={[
-                            styles.fullscreenIconButton,
-                            !hasNext && styles.fullscreenDisabled,
-                          ]}
-                        >
-                          <Text style={styles.fullscreenButtonText}>›</Text>
-                        </Pressable>
-                      </>
-                    ) : null}
-
-                    <Pressable
-                      onPress={() => {
-                        setIsFullscreen(false);
-                        void Haptics.selectionAsync();
-                      }}
-                      hitSlop={8}
-                      style={styles.fullscreenExitButton}
-                    >
-                      <Text style={styles.fullscreenButtonText}>Esci</Text>
-                    </Pressable>
-                  </View>
-                </View>
-
-                {inspectedSteps.length > 0 ? (
-                  <View
-                    style={[
-                      styles.fullscreenTooltip,
-                      { bottom: Math.max(16, insets.bottom + 12) },
-                    ]}
-                  >
-                    <View style={styles.fullscreenTooltipBody}>
-                      {inspectedSteps.map((step) => {
-                        const limbTag = STEP_LIMB_TAGS[step.limb];
-                        const matchSym = MATCH_RULE_SYMBOLS[step.matchRule];
-                        return (
-                          <Text
-                            key={step.id}
-                            numberOfLines={1}
-                            style={styles.fullscreenTooltipText}
-                          >
-                            {step.role === 'finish' && step.topGrade
-                              ? `${step.topGrade} · `
-                              : step.stepOrder > 0
-                                ? `#${step.stepOrder} · `
-                                : ''}
-                            {STEP_ROLE_LABELS[step.role]}
-                            {limbTag ? ` · ${limbTag}` : ''}
-                            {matchSym ? ` · ${matchSym}` : ''}
-                            {step.note ? ` — ${step.note}` : ''}
-                          </Text>
-                        );
-                      })}
-                    </View>
-                    <Pressable
-                      onPress={() => {
-                        setSelectedHoldId(null);
-                        setSelectedStepId(null);
-                        setSelectedStepOrder(null);
-                      }}
-                      hitSlop={10}
-                    >
-                      <Text style={styles.fullscreenTooltipClose}>✕</Text>
-                    </Pressable>
-                  </View>
-                ) : null}
+                  <ChevronLeftIcon size={24} color="#FFFFFF" />
+                </Pressable>
+                <Pressable
+                  onPress={() => {
+                    void Haptics.selectionAsync();
+                    handleGoNext();
+                  }}
+                  disabled={!hasNext}
+                  hitSlop={8}
+                  accessibilityRole="button"
+                  accessibilityLabel="Tracciato successivo"
+                  style={({ pressed }) => [
+                    styles.canvasCircleButton,
+                    styles.sideArrowRight,
+                    !hasNext && styles.sideArrowDisabled,
+                    pressed && hasNext && styles.sideArrowPressed,
+                  ]}
+                >
+                  <ChevronRightIcon size={24} color="#FFFFFF" />
+                </Pressable>
               </>
+            ) : null}
+
+            {isFullscreen && inspectedSteps.length > 0 ? (
+              <View
+                style={[
+                  styles.fullscreenTooltip,
+                  { bottom: Math.max(16, insets.bottom + 12) },
+                ]}
+              >
+                <View style={styles.fullscreenTooltipBody}>
+                  {inspectedSteps.map((step) => {
+                    const limbTag = STEP_LIMB_TAGS[step.limb];
+                    const matchSym = MATCH_RULE_SYMBOLS[step.matchRule];
+                    return (
+                      <Text
+                        key={step.id}
+                        numberOfLines={1}
+                        style={styles.fullscreenTooltipText}
+                      >
+                        {step.role === 'finish' && step.topGrade
+                          ? `${step.topGrade} · `
+                          : step.stepOrder > 0
+                            ? `#${step.stepOrder} · `
+                            : ''}
+                        {STEP_ROLE_LABELS[step.role]}
+                        {limbTag ? ` · ${limbTag}` : ''}
+                        {matchSym ? ` · ${matchSym}` : ''}
+                        {step.note ? ` — ${step.note}` : ''}
+                      </Text>
+                    );
+                  })}
+                </View>
+                <Pressable
+                  onPress={() => {
+                    setSelectedHoldId(null);
+                    setSelectedStepId(null);
+                    setSelectedStepOrder(null);
+                  }}
+                  hitSlop={10}
+                >
+                  <Text style={styles.fullscreenTooltipClose}>✕</Text>
+                </Pressable>
+              </View>
             ) : null}
           </View>
 
@@ -976,36 +943,48 @@ const styles = StyleSheet.create({
     backgroundColor: '#000000',
     position: 'relative',
   },
-  navArrowsRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  navArrowButton: {
-    width: 30,
-    height: 30,
-    borderRadius: 8,
-    borderWidth: 1,
+  canvasCircleButton: {
+    position: 'absolute',
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: 'rgba(0, 0, 0, 0.52)',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  navArrowText: {
-    fontSize: 18,
-    fontWeight: '700',
-    lineHeight: 20,
+  fullscreenCornerButton: {
+    right: 12,
+    zIndex: 20,
   },
-  fullscreenTopBar: {
+  sideArrowLeft: {
+    left: 10,
+    top: '50%',
+    marginTop: -22,
+    zIndex: 15,
+  },
+  sideArrowRight: {
+    right: 10,
+    top: '50%',
+    marginTop: -22,
+    zIndex: 15,
+  },
+  sideArrowDisabled: {
+    opacity: 0.25,
+  },
+  sideArrowPressed: {
+    opacity: 0.72,
+    transform: [{ scale: 0.94 }],
+  },
+  fullscreenTitleWrapper: {
     position: 'absolute',
     left: 12,
-    right: 12,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 8,
+    right: 68,
+    alignItems: 'flex-start',
+    zIndex: 15,
   },
   fullscreenTitlePill: {
     flexShrink: 1,
-    backgroundColor: 'rgba(11, 15, 23, 0.78)',
+    backgroundColor: 'rgba(0, 0, 0, 0.58)',
     borderWidth: 1,
     borderColor: 'rgba(255, 255, 255, 0.16)',
     borderRadius: 999,
@@ -1013,37 +992,6 @@ const styles = StyleSheet.create({
     paddingVertical: 7,
   },
   fullscreenTitleText: {
-    color: '#FFFFFF',
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  fullscreenControlsRight: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  fullscreenIconButton: {
-    width: 34,
-    height: 34,
-    borderRadius: 999,
-    backgroundColor: 'rgba(11, 15, 23, 0.78)',
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.18)',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  fullscreenExitButton: {
-    backgroundColor: 'rgba(11, 15, 23, 0.86)',
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.24)',
-    borderRadius: 999,
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-  },
-  fullscreenDisabled: {
-    opacity: 0.35,
-  },
-  fullscreenButtonText: {
     color: '#FFFFFF',
     fontSize: 13,
     fontWeight: '700',

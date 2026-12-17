@@ -277,5 +277,22 @@ describe('geometry', () => {
       Math.min(rectA.right, rectB.right) > Math.max(rectA.left, rectB.left) &&
       Math.min(rectA.bottom, rectB.bottom) > Math.max(rectA.top, rectB.top);
     expect(badgesOverlap).toBe(false);
+
+    // Even in crowded clusters, badges stay tightly anchored near their holds
+    const packedHold = { left: 50, top: 50, right: 64, bottom: 64 };
+    const surrounding = [
+      packedHold,
+      { left: 45, top: 30, right: 70, bottom: 48 },
+      { left: 45, top: 66, right: 70, bottom: 84 },
+      { left: 30, top: 45, right: 48, bottom: 70 },
+      { left: 66, top: 45, right: 84, bottom: 70 },
+    ];
+    const [packedPos] = layoutHoldBadges(
+      [{ key: 'p', anchorBounds: packedHold, width: 16, height: 8 }],
+      surrounding,
+      200,
+      200
+    );
+    expect(Math.hypot(packedPos.x - 57, packedPos.y - 57)).toBeLessThanOrEqual(26);
   });
 });

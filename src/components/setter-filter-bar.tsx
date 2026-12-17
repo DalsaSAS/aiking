@@ -33,7 +33,6 @@ export const SetterFilterBar = React.memo(function SetterFilterBar({
   }
 
   const isAllSelected = selectedSetter === null;
-  const activeTextColor = colors.scheme === 'dark' ? '#0B0F17' : '#FFFFFF';
 
   return (
     <ScrollView
@@ -44,15 +43,15 @@ export const SetterFilterBar = React.memo(function SetterFilterBar({
     >
       <Pressable
         onPress={() => handleSelect(null)}
-        hitSlop={{ top: 4, bottom: 4 }}
+        hitSlop={{ top: 6, bottom: 6 }}
         accessibilityRole="button"
         accessibilityLabel="Tutti i tracciatori"
         accessibilityState={{ selected: isAllSelected }}
         style={({ pressed }) => [
           styles.chip,
           {
-            backgroundColor: isAllSelected ? colors.primary : colors.surface,
-            borderColor: isAllSelected ? colors.primary : colors.border,
+            backgroundColor: isAllSelected ? colors.accentCta : colors.surface,
+            borderColor: isAllSelected ? colors.accentCta : colors.border,
           },
           pressed && styles.chipPressed,
         ]}
@@ -60,7 +59,7 @@ export const SetterFilterBar = React.memo(function SetterFilterBar({
         <Text
           style={[
             styles.chipText,
-            { color: isAllSelected ? activeTextColor : colors.text },
+            { color: isAllSelected ? '#FFFFFF' : colors.text },
           ]}
         >
           Tutti i tracciatori
@@ -75,15 +74,15 @@ export const SetterFilterBar = React.memo(function SetterFilterBar({
           <Pressable
             key={setter}
             onPress={() => handleSelect(setter)}
-            hitSlop={{ top: 4, bottom: 4 }}
+            hitSlop={{ top: 6, bottom: 6 }}
             accessibilityRole="button"
             accessibilityLabel={`Filtra tracciatore ${setter}`}
             accessibilityState={{ selected: isSelected }}
             style={({ pressed }) => [
               styles.chip,
               {
-                backgroundColor: isSelected ? colors.primary : colors.surface,
-                borderColor: isSelected ? colors.primary : colors.border,
+                backgroundColor: isSelected ? colors.accentCta : colors.surface,
+                borderColor: isSelected ? colors.accentCta : colors.border,
               },
               pressed && styles.chipPressed,
             ]}
@@ -91,7 +90,7 @@ export const SetterFilterBar = React.memo(function SetterFilterBar({
             <Text
               style={[
                 styles.chipText,
-                { color: isSelected ? activeTextColor : colors.text },
+                { color: isSelected ? '#FFFFFF' : colors.text },
               ]}
             >
               {setter}
@@ -108,24 +107,26 @@ const styles = StyleSheet.create({
     flexGrow: 0,
   },
   scrollContent: {
-    paddingHorizontal: 16,
-    paddingTop: 2,
-    paddingBottom: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 4,
     gap: 8,
     alignItems: 'center',
   },
   chip: {
-    paddingHorizontal: 12,
+    minHeight: 34,
+    paddingHorizontal: 13,
     paddingVertical: 6,
     borderRadius: 999,
     borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   chipPressed: {
     opacity: 0.78,
     transform: [{ scale: 0.97 }],
   },
   chipText: {
-    fontSize: 12,
+    fontSize: 13,
     fontWeight: '700',
   },
 });

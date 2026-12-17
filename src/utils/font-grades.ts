@@ -49,6 +49,34 @@ export function formatRouteGrade(
   return gradeFont;
 }
 
+const GRADE_RANGE_COLORS = {
+  '4': '#10B981',
+  '5': '#0EA5E9',
+  '6': '#F97316',
+  '7': '#EC1C3E',
+  '8': '#7C3AED',
+} as const;
+
+export function getGradeRangeColor(
+  gradeFont: FontGrade,
+  _secondaryGradeFont?: FontGrade
+): string {
+  const band = gradeFont.charAt(0);
+  if (band === '4') {
+    return GRADE_RANGE_COLORS['4'];
+  }
+  if (band === '5') {
+    return GRADE_RANGE_COLORS['5'];
+  }
+  if (band === '6') {
+    return GRADE_RANGE_COLORS['6'];
+  }
+  if (band === '7') {
+    return GRADE_RANGE_COLORS['7'];
+  }
+  return GRADE_RANGE_COLORS['8'];
+}
+
 export function filterRoutesByGradeAndQuery<
   T extends Pick<Route, 'name' | 'gradeFont'> & {
     secondaryGradeFont?: FontGrade;

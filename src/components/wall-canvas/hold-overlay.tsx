@@ -4,7 +4,7 @@ import Animated, {
   useAnimatedProps,
   type SharedValue,
 } from 'react-native-reanimated';
-import Svg, { G, Path, Rect, Text as SvgText } from 'react-native-svg';
+import Svg, { G, Path, Text as SvgText } from 'react-native-svg';
 
 import {
   DIMMING_OVERLAY_OPACITY,
@@ -175,9 +175,9 @@ function measureBadgeSize(
   label: string,
   scale: number
 ): { width: number; height: number } {
-  const height = 9.5 * scale;
-  const charWidth = 3.4 * scale;
-  const width = Math.max(11 * scale, label.length * charWidth + 5.5 * scale);
+  const height = 8.2 * scale;
+  const charWidth = 3.7 * scale;
+  const width = Math.max(8 * scale, label.length * charWidth + 3 * scale);
   return { width, height };
 }
 
@@ -596,15 +596,15 @@ export const HoldOverlay = React.memo(function HoldOverlay({
     return null;
   }
 
-  const fontSize = 5.5 * badgeScale;
-  const unselectedHaloWidth = Math.max(1.2, 2.8 * effectiveStrokeScale);
-  const unselectedStrokeWidth = Math.max(0.65, 1.4 * effectiveStrokeScale);
+  const fontSize = 6.2 * badgeScale;
+  const unselectedHaloWidth = Math.max(1.1, 2.4 * effectiveStrokeScale);
+  const unselectedStrokeWidth = Math.max(0.6, 1.2 * effectiveStrokeScale);
   const unselectedDash = `${(3.2 * effectiveStrokeScale).toFixed(1)} ${(3.2 * effectiveStrokeScale).toFixed(1)}`;
-  const selectedHaloWidth = Math.max(1.3, 3.0 * effectiveStrokeScale);
-  const selectedStrokeWidth = Math.max(0.7, 1.5 * effectiveStrokeScale);
-  const activeRingWidth = Math.max(3.6, 6.8 * effectiveStrokeScale);
-  const activeHaloWidth = Math.max(2.4, 4.6 * effectiveStrokeScale);
-  const activeStrokeWidth = Math.max(1.3, 2.4 * effectiveStrokeScale);
+  const selectedHaloWidth = Math.max(1.2, 2.6 * effectiveStrokeScale);
+  const selectedStrokeWidth = Math.max(0.7, 1.3 * effectiveStrokeScale);
+  const activeRingWidth = Math.max(2.0, 2.8 * effectiveStrokeScale);
+  const activeHaloWidth = Math.max(1.3, 1.9 * effectiveStrokeScale);
+  const activeStrokeWidth = Math.max(0.85, 1.25 * effectiveStrokeScale);
   const lassoHaloWidth = unselectedHaloWidth;
   const lassoStrokeWidth = unselectedStrokeWidth;
 
@@ -744,29 +744,31 @@ export const HoldOverlay = React.memo(function HoldOverlay({
         ) : null}
 
         {allBadges.map((badge) => {
-          const rx = badge.height / 2;
-          const left = badge.x - badge.width / 2;
-          const top = badge.y - badge.height / 2;
+          const textY = badge.y + fontSize * 0.35;
+          const textColor = badge.highlighted
+            ? SELECTED_RING_COLOR
+            : HOLD_ROLE_COLORS.haloLight;
           return (
             <G key={badge.key}>
-              <Rect
-                x={left}
-                y={top}
-                width={badge.width}
-                height={badge.height}
-                rx={rx}
-                ry={rx}
-                fill={HOLD_ROLE_COLORS.halo}
-                fillOpacity={0.92}
-                stroke={badge.highlighted ? SELECTED_RING_COLOR : badge.color}
-                strokeWidth={badge.highlighted ? 1.15 : 0.85}
-              />
               <SvgText
                 x={badge.x}
-                y={badge.y + fontSize * 0.36}
-                fill={HOLD_ROLE_COLORS.haloLight}
+                y={textY}
+                fill="none"
+                stroke={HOLD_ROLE_COLORS.halo}
+                strokeWidth={Math.max(1.6, 2.2 * badgeScale)}
+                strokeLinejoin="round"
                 fontSize={fontSize}
-                fontWeight="700"
+                fontWeight="800"
+                textAnchor="middle"
+              >
+                {badge.label}
+              </SvgText>
+              <SvgText
+                x={badge.x}
+                y={textY}
+                fill={textColor}
+                fontSize={fontSize}
+                fontWeight="800"
                 textAnchor="middle"
               >
                 {badge.label}

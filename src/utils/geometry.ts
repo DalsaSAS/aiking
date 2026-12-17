@@ -463,8 +463,7 @@ export function layoutHoldBadges(
     const minY = Math.min(canvasHeight / 2, hh + margin);
     const maxY = Math.max(minY, canvasHeight - hh - margin);
 
-    const stepUnit = Math.max(bh, 8);
-    const ringOffsets = [gap, gap + stepUnit * 1.15, gap + stepUnit * 2.3];
+    const ringOffsets = [gap, gap + Math.min(3.5, Math.max(1.5, bh * 0.4))];
 
     let bestX = clampRange(cx, minX, maxX);
     let bestY = clampRange(anchorBounds.top - hh - gap, minY, maxY);
@@ -508,13 +507,13 @@ export function layoutHoldBadges(
         }
 
         const edgeClampPenalty =
-          (Math.abs(rawX - x) + Math.abs(rawY - y)) * 4;
-        const distPenalty = Math.hypot(x - cx, y - cy) * 0.05;
-        const orderTieBreaker = ringIdx * 2 + dirIdx * 0.15;
+          (Math.abs(rawX - x) + Math.abs(rawY - y)) * 6;
+        const distPenalty = Math.hypot(x - cx, y - cy) * 1.4;
+        const orderTieBreaker = ringIdx * 10 + dirIdx * 0.2;
 
         const score =
-          badgePenalty * 100 +
-          holdPenalty * 25 +
+          badgePenalty * 25 +
+          holdPenalty * 8 +
           edgeClampPenalty +
           distPenalty +
           orderTieBreaker;
@@ -526,7 +525,7 @@ export function layoutHoldBadges(
         }
       }
 
-      if (bestScore < 5) {
+      if (bestScore < 12) {
         break;
       }
     }

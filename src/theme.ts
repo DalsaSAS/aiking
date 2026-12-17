@@ -20,18 +20,30 @@ export interface ThemeColors {
   border: string;
   primary: string;
   danger: string;
+  accentCta: string;
+  tabBarBg: string;
+  tabBarInactive: string;
+  tabBarBorder: string;
+  divider: string;
+  statusIdle: string;
 }
 
 export const LIGHT_THEME_COLORS: ThemeColors = {
   scheme: 'light',
-  background: '#F4F6F9',
+  background: '#F4F5F7',
   card: '#FFFFFF',
-  surface: '#E9EEF5',
+  surface: '#EEF0F4',
   text: '#0F172A',
-  mutedText: '#475569',
-  border: '#CBD5E1',
+  mutedText: '#6B7280',
+  border: '#E5E7EB',
   primary: '#0284C7',
   danger: '#DC2626',
+  accentCta: '#EC1C3E',
+  tabBarBg: '#181A20',
+  tabBarInactive: '#8E95A9',
+  tabBarBorder: '#242731',
+  divider: '#EAECEF',
+  statusIdle: '#D9DCE3',
 };
 
 export const DARK_THEME_COLORS: ThemeColors = {
@@ -44,6 +56,12 @@ export const DARK_THEME_COLORS: ThemeColors = {
   border: '#273248',
   primary: '#38BDF8',
   danger: '#EF4444',
+  accentCta: '#EC1C3E',
+  tabBarBg: '#181A20',
+  tabBarInactive: '#8E95A9',
+  tabBarBorder: '#242731',
+  divider: '#222D42',
+  statusIdle: '#2D3950',
 };
 
 export function useThemeColors(): ThemeColors {

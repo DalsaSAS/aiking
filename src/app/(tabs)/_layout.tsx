@@ -11,14 +11,25 @@ export default function TabsLayout() {
       screenOptions={{
         animation: 'none',
         headerShown: true,
-        headerStyle: { backgroundColor: colors.card },
+        headerStyle: { backgroundColor: colors.background },
         headerTintColor: colors.text,
+        headerTitleAlign: 'left',
+        headerTitleStyle: {
+          fontSize: 22,
+          fontWeight: '800',
+          color: colors.text,
+        },
         headerShadowVisible: false,
-        tabBarActiveTintColor: colors.primary,
-        tabBarInactiveTintColor: colors.mutedText,
+        tabBarActiveTintColor: colors.accentCta,
+        tabBarInactiveTintColor: colors.tabBarInactive,
         tabBarStyle: {
-          backgroundColor: colors.card,
-          borderTopColor: colors.border,
+          backgroundColor: colors.tabBarBg,
+          borderTopColor: colors.tabBarBorder,
+          borderTopWidth: 1,
+        },
+        tabBarLabelStyle: {
+          fontSize: 11,
+          fontWeight: '600',
         },
       }}
     >

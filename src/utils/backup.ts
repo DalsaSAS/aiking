@@ -220,6 +220,10 @@ function parseRouteWithSteps(value: unknown, ctx: string): RouteWithSteps {
       ? value.setterName.trim()
       : undefined;
   const notes = typeof value.notes === 'string' ? value.notes : undefined;
+  const isCompleted =
+    typeof value.isCompleted === 'boolean' ? value.isCompleted : undefined;
+  const isFavorite =
+    typeof value.isFavorite === 'boolean' ? value.isFavorite : undefined;
 
   if (!Array.isArray(value.steps)) {
     throw new Error(`steps mancante o non valido in ${ctx}.`);
@@ -239,6 +243,8 @@ function parseRouteWithSteps(value: unknown, ctx: string): RouteWithSteps {
     ...(setterName !== undefined ? { setterName } : {}),
     ...(notes !== undefined ? { notes } : {}),
     createdAt,
+    ...(isCompleted !== undefined ? { isCompleted } : {}),
+    ...(isFavorite !== undefined ? { isFavorite } : {}),
     steps,
   };
 }

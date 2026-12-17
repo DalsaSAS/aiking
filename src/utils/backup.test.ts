@@ -193,6 +193,72 @@ describe('backup', () => {
     ).toThrow();
   });
 
+  it('round-trips isCompleted and isFavorite and stays compatible with legacy backups', () => {
+    const fullPayload: WallBackupPayload = {
+      version: 1,
+      wall: null,
+      holds: [],
+      routes: [
+        {
+          id: 'r-flags',
+          type: 'boulder',
+          name: 'Blocco Chiuso',
+          gradeFont: '7A',
+          footRule: 'free',
+          createdAt: '2026-12-17T10:00:00.000Z',
+          isCompleted: true,
+          isFavorite: false,
+          steps: [],
+        },
+      ],
+    };
+
+    const parsedFull = parseWallBackup(serializeWallBackup(fullPayload));
+    expect(parsedFull.routes[0].isCompleted).toBe(true);
+    expect(parsedFull.routes[0].isFavorite).toBe(false);
+
+    const singlePayload: SingleRoutePayload = {
+      version: 1,
+      route: {
+        id: 'r-fav',
+        type: 'giro',
+        name: 'Giro Preferito',
+        gradeFont: '6B+',
+        footRule: 'obligated',
+        createdAt: '2026-12-17T10:30:00.000Z',
+        isCompleted: false,
+        isFavorite: true,
+        steps: [],
+      },
+    };
+
+    const parsedSingle = parseSingleRoute(serializeSingleRoute(singlePayload));
+    expect(parsedSingle.route.isCompleted).toBe(false);
+    expect(parsedSingle.route.isFavorite).toBe(true);
+
+    const legacyJson = JSON.stringify({
+      version: 1,
+      wall: null,
+      holds: [],
+      routes: [
+        {
+          id: 'r-legacy',
+          type: 'boulder',
+          name: 'Blocco Legacy',
+          gradeFont: '6A',
+          footRule: 'marked_only',
+          createdAt: '2025-01-01T00:00:00.000Z',
+          steps: [],
+        },
+      ],
+    });
+
+    const parsedLegacy = parseWallBackup(legacyJson);
+    expect(parsedLegacy.routes[0].id).toBe('r-legacy');
+    expect(parsedLegacy.routes[0].isCompleted).toBeUndefined();
+    expect(parsedLegacy.routes[0].isFavorite).toBeUndefined();
+  });
+
   it('validates the bundled wall-seed.json asset', () => {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const seed = require('../../assets/seed/wall-seed.json');

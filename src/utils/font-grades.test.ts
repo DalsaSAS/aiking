@@ -5,6 +5,7 @@ import {
   compareFontGrades,
   filterRoutesByGradeAndQuery,
   formatRouteGrade,
+  getGradeRangeColor,
   isValidFontGrade,
 } from './font-grades';
 
@@ -96,5 +97,27 @@ describe('font-grades', () => {
     expect(filterRoutesByGradeAndQuery(routes, '7A').map((r) => r.id)).toEqual(['g1']);
     expect(filterRoutesByGradeAndQuery(routes, '7B').map((r) => r.id)).toEqual(['g1']);
     expect(filterRoutesByGradeAndQuery(routes, '7C')).toEqual([]);
+  });
+
+  it('maps each Fontainebleau grade band to its color', () => {
+    expect(getGradeRangeColor('4')).toBe('#10B981');
+    expect(getGradeRangeColor('4+')).toBe('#10B981');
+
+    expect(getGradeRangeColor('5')).toBe('#0EA5E9');
+    expect(getGradeRangeColor('5+')).toBe('#0EA5E9');
+
+    expect(getGradeRangeColor('6A')).toBe('#F97316');
+    expect(getGradeRangeColor('6B+')).toBe('#F97316');
+    expect(getGradeRangeColor('6C+')).toBe('#F97316');
+    expect(getGradeRangeColor('6C+', '7A')).toBe('#F97316');
+
+    expect(getGradeRangeColor('7A')).toBe('#EC1C3E');
+    expect(getGradeRangeColor('7B')).toBe('#EC1C3E');
+    expect(getGradeRangeColor('7C+')).toBe('#EC1C3E');
+    expect(getGradeRangeColor('7A', '7B')).toBe('#EC1C3E');
+
+    expect(getGradeRangeColor('8A')).toBe('#7C3AED');
+    expect(getGradeRangeColor('8B+')).toBe('#7C3AED');
+    expect(getGradeRangeColor('8C+')).toBe('#7C3AED');
   });
 });
