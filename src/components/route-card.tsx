@@ -119,17 +119,20 @@ export const RouteCard = React.memo(function RouteCard({
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={`Apri ${route.name}, grado ${gradeLabel}`}
-          style={({ pressed }) => [
-            styles.cardShadowWrapper,
-            {
-              backgroundColor: colors.card,
-              borderColor: colors.border,
-            },
-            colors.scheme === 'light' && styles.cardShadowLight,
-            pressed && styles.cardPressed,
-          ]}
         >
-          <View style={styles.cardInner}>
+          <View
+            style={[
+              styles.cardShadowWrapper,
+              {
+                backgroundColor: colors.card,
+                borderColor: colors.border,
+              },
+              colors.scheme === 'light' && styles.cardShadowLight,
+            ]}
+          >
+            <View
+              style={[styles.cardInner, { backgroundColor: colors.card }]}
+            >
             <View style={styles.mainContent}>
               <View style={styles.topRow}>
                 <View
@@ -281,6 +284,7 @@ export const RouteCard = React.memo(function RouteCard({
               </Svg>
             </View>
           </View>
+          </View>
         </Pressable>
       </Link.Trigger>
 
@@ -316,13 +320,9 @@ const styles = StyleSheet.create({
   cardShadowLight: {
     shadowColor: '#0F172A',
     shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.06,
+    shadowOpacity: 0.08,
     shadowRadius: 8,
     elevation: 2,
-  },
-  cardPressed: {
-    opacity: 0.92,
-    transform: [{ scale: 0.985 }],
   },
   cardInner: {
     flexDirection: 'row',
