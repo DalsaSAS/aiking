@@ -30,12 +30,12 @@ export interface ThemeColors {
 
 export const LIGHT_THEME_COLORS: ThemeColors = {
   scheme: 'light',
-  background: '#F4F5F7',
+  background: '#E4E8EF',
   card: '#FFFFFF',
-  surface: '#EEF0F4',
+  surface: '#EDF0F5',
   text: '#0F172A',
   mutedText: '#6B7280',
-  border: '#E5E7EB',
+  border: '#D5DBE5',
   primary: '#0284C7',
   danger: '#DC2626',
   accentCta: '#EC1C3E',
