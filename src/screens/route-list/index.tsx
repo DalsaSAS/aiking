@@ -3,7 +3,6 @@ import {
   ActivityIndicator,
   Alert,
   Pressable,
-  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -15,15 +14,15 @@ import { useFocusEffect, useRouter } from 'expo-router';
 import { isCloudConfigured } from '@/cloud/config';
 import { canCreateRoute, canModifyRoute } from '@/cloud/permissions';
 import { queueAndPushRouteDelete, syncWithCloud } from '@/cloud/sync-service';
-import { GradeFilterBar } from '@/components/grade-filter-bar';
 import { RouteCard } from '@/components/route-card';
-import { SetterFilterBar } from '@/components/setter-filter-bar';
+import { RouteFiltersModal } from '@/components/route-filters-modal';
 import { getDatabase } from '@/db/database';
 import {
   deleteRoute,
   exportSingleRouteJson,
   getCloudSettings,
-  getWall,
+  getWalls,
+  listHolds,
   listRoutes,
   listSetters,
   toggleRouteCompleted,
@@ -34,41 +33,55 @@ import { shareJsonFile } from '@/screens/shared/file-share';
 import { useThemeColors } from '@/theme';
 import type {
   CloudSettings,
-  FontGrade,
+  Hold,
   Route,
   RouteType,
   Wall,
 } from '@/types/climbing';
+import {
+  applyRouteFilters,
+  countActiveRouteFilters,
+  DEFAULT_ROUTE_FILTERS,
+  type RouteFiltersState,
+} from '@/utils/route-filters';
 
 export interface RouteListScreenProps {
   type: RouteType;
 }
 
-type StatusFilter = 'all' | 'favorites' | 'todo' | 'completed';
+interface RouteStepIndex {
+  stepCounts: Record<string, number>;
+  routeHoldIds: Record<string, string[]>;
+}
 
-const STATUS_FILTER_OPTIONS: readonly { key: StatusFilter; label: string }[] = [
-  { key: 'all', label: 'Tutti' },
-  { key: 'favorites', label: 'Preferiti' },
-  { key: 'todo', label: 'Da chiudere' },
-  { key: 'completed', label: 'Chiusi' },
-] as const;
-
-const STATUS_FILTER_LABELS: Record<Exclude<StatusFilter, 'all'>, string> = {
-  favorites: 'Preferiti',
-  todo: 'Da chiudere',
-  completed: 'Chiusi',
-};
-
-async function fetchStepCountsByRoute(): Promise<Record<string, number>> {
+async function fetchRouteStepIndex(): Promise<RouteStepIndex> {
   const db = await getDatabase();
-  const rows = await db.getAllAsync<{ route_id: string; step_count: number }>(
-    'SELECT route_id, COUNT(*) AS step_count FROM route_steps GROUP BY route_id'
-  );
-  const counts: Record<string, number> = {};
+  const rows = await db.getAllAsync<{
+    route_id: string;
+    hold_id: string | null;
+  }>('SELECT route_id, hold_id FROM route_steps');
+
+  const stepCounts: Record<string, number> = {};
+  const holdSets = new Map<string, Set<string>>();
+
   for (const row of rows) {
-    counts[row.route_id] = row.step_count;
+    stepCounts[row.route_id] = (stepCounts[row.route_id] ?? 0) + 1;
+    if (row.hold_id) {
+      let set = holdSets.get(row.route_id);
+      if (!set) {
+        set = new Set<string>();
+        holdSets.set(row.route_id, set);
+      }
+      set.add(row.hold_id);
+    }
   }
-  return counts;
+
+  const routeHoldIds: Record<string, string[]> = {};
+  for (const [routeId, holdSet] of holdSets) {
+    routeHoldIds[routeId] = Array.from(holdSet);
+  }
+
+  return { stepCounts, routeHoldIds };
 }
 
 export function RouteListScreen({ type }: RouteListScreenProps) {
@@ -76,13 +89,18 @@ export function RouteListScreen({ type }: RouteListScreenProps) {
   const router = useRouter();
 
   const [wall, setWall] = useState<Wall | null>(null);
+  const [secondaryWall, setSecondaryWall] = useState<Wall | null>(null);
+  const [holds, setHolds] = useState<Hold[]>([]);
   const [routes, setRoutes] = useState<Route[]>([]);
   const [setters, setSetters] = useState<string[]>([]);
   const [stepCounts, setStepCounts] = useState<Record<string, number>>({});
-  const [selectedGrade, setSelectedGrade] = useState<FontGrade | null>(null);
-  const [selectedSetter, setSelectedSetter] = useState<string | null>(null);
-  const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
-  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [routeHoldIds, setRouteHoldIds] = useState<Record<string, string[]>>(
+    {}
+  );
+  const [filters, setFilters] = useState<RouteFiltersState>(
+    DEFAULT_ROUTE_FILTERS
+  );
+  const [filtersModalVisible, setFiltersModalVisible] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [cloudSettings, setCloudSettings] = useState<CloudSettings | null>(null);
   const [loading, setLoading] = useState(true);
@@ -98,31 +116,54 @@ export function RouteListScreen({ type }: RouteListScreenProps) {
           await syncWithCloud(false);
         }
         const [
-          currentWall,
-          filteredRoutes,
-          counts,
+          walls,
+          allRoutes,
+          allHolds,
+          stepIndex,
           availableSetters,
           settings,
         ] = await Promise.all([
-          getWall(),
-          listRoutes(type, selectedGrade, searchQuery, selectedSetter),
-          fetchStepCountsByRoute(),
+          getWalls(),
+          listRoutes(type),
+          listHolds(),
+          fetchRouteStepIndex(),
           listSetters(type),
           getCloudSettings(),
         ]);
-        setWall(currentWall);
-        setRoutes(filteredRoutes);
-        setStepCounts(counts);
+        setWall(walls.primary);
+        setSecondaryWall(walls.secondary);
+        setRoutes(allRoutes);
+        setHolds(allHolds);
+        setStepCounts(stepIndex.stepCounts);
+        setRouteHoldIds(stepIndex.routeHoldIds);
         setSetters(availableSetters);
         setCloudSettings(settings);
-        if (
-          selectedSetter &&
-          !availableSetters.some(
-            (s) => s.toLowerCase() === selectedSetter.toLowerCase()
-          )
-        ) {
-          setSelectedSetter(null);
-        }
+        setFilters((prev) => {
+          if (prev.setters.length === 0 && prev.holdIds.length === 0) {
+            return prev;
+          }
+          const availableSetterSet = new Set(
+            availableSetters.map((s) => s.trim().toLowerCase())
+          );
+          const validHoldSet = new Set(allHolds.map((h) => h.id));
+          const nextSetters = prev.setters.filter((s) =>
+            availableSetterSet.has(s.trim().toLowerCase())
+          );
+          const nextHoldIds = prev.holdIds.filter((id) =>
+            validHoldSet.has(id)
+          );
+          if (
+            nextSetters.length === prev.setters.length &&
+            nextHoldIds.length === prev.holdIds.length
+          ) {
+            return prev;
+          }
+          return {
+            ...prev,
+            setters: nextSetters,
+            holdIds: nextHoldIds,
+          };
+        });
       } catch (error) {
         console.error('Errore caricamento tracciati:', error);
       } finally {
@@ -130,7 +171,7 @@ export function RouteListScreen({ type }: RouteListScreenProps) {
         setRefreshing(false);
       }
     },
-    [type, selectedGrade, selectedSetter, searchQuery]
+    [type]
   );
 
   useFocusEffect(
@@ -143,21 +184,19 @@ export function RouteListScreen({ type }: RouteListScreenProps) {
     void loadData(false);
   }, [loadData]);
 
-  const handleToggleFilters = useCallback(() => {
+  const handleOpenFilters = useCallback(() => {
     void Haptics.selectionAsync();
-    setFiltersOpen((prev) => !prev);
+    setFiltersModalVisible(true);
   }, []);
 
-  const handleSelectStatus = useCallback(
-    (nextStatus: StatusFilter) => {
-      if (nextStatus === statusFilter) {
-        return;
-      }
-      void Haptics.selectionAsync();
-      setStatusFilter(nextStatus);
-    },
-    [statusFilter]
-  );
+  const handleCloseFilters = useCallback(() => {
+    setFiltersModalVisible(false);
+  }, []);
+
+  const handleApplyFilters = useCallback((nextFilters: RouteFiltersState) => {
+    setFilters(nextFilters);
+    setFiltersModalVisible(false);
+  }, []);
 
   const promptNeedPin = useCallback(
     (message: string) => {
@@ -331,16 +370,12 @@ export function RouteListScreen({ type }: RouteListScreenProps) {
 
   const handleResetPanelFilters = useCallback(() => {
     void Haptics.selectionAsync();
-    setSelectedGrade(null);
-    setSelectedSetter(null);
-    setStatusFilter('all');
+    setFilters(DEFAULT_ROUTE_FILTERS);
   }, []);
 
   const handleResetFilters = useCallback(() => {
     void Haptics.selectionAsync();
-    setSelectedGrade(null);
-    setSelectedSetter(null);
-    setStatusFilter('all');
+    setFilters(DEFAULT_ROUTE_FILTERS);
     setSearchQuery('');
   }, []);
 
@@ -348,24 +383,44 @@ export function RouteListScreen({ type }: RouteListScreenProps) {
     router.navigate('/(tabs)/wall');
   }, [router]);
 
-  const visibleRoutes = useMemo(() => {
-    if (statusFilter === 'all') {
-      return routes;
-    }
-    return routes.filter((route) => {
-      if (statusFilter === 'favorites') {
-        return Boolean(route.isFavorite);
-      }
-      if (statusFilter === 'completed') {
-        return Boolean(route.isCompleted);
-      }
-      return !route.isCompleted;
-    });
-  }, [routes, statusFilter]);
+  const visibleRoutes = useMemo(
+    () =>
+      applyRouteFilters(routes, filters, {
+        searchQuery,
+        routeHoldIds,
+        myDeviceId: cloudSettings?.deviceId,
+        myDefaultSetterName: cloudSettings?.defaultSetterName,
+      }),
+    [
+      cloudSettings?.defaultSetterName,
+      cloudSettings?.deviceId,
+      filters,
+      routeHoldIds,
+      routes,
+      searchQuery,
+    ]
+  );
+
+  const cardFilterGrade =
+    filters.minGrade === filters.maxGrade ? filters.minGrade : null;
+  const cardFilterSetter =
+    filters.setters.length === 1 ? filters.setters[0] : null;
 
   const listExtraData = useMemo(
-    () => ({ stepCounts, visibleRoutes }),
-    [stepCounts, visibleRoutes]
+    () => ({
+      stepCounts,
+      visibleRoutes,
+      cardFilterGrade,
+      cardFilterSetter,
+      searchQuery,
+    }),
+    [
+      cardFilterGrade,
+      cardFilterSetter,
+      searchQuery,
+      stepCounts,
+      visibleRoutes,
+    ]
   );
 
   const keyExtractor = useCallback((item: Route) => item.id, []);
@@ -376,8 +431,8 @@ export function RouteListScreen({ type }: RouteListScreenProps) {
         <RouteCard
           route={item}
           stepCount={stepCounts[item.id] ?? 0}
-          filterGrade={selectedGrade}
-          filterSetter={selectedSetter}
+          filterGrade={cardFilterGrade}
+          filterSetter={cardFilterSetter}
           filterQuery={searchQuery}
           onEdit={handleEditRoute}
           onShareJson={handleShareJson}
@@ -388,44 +443,72 @@ export function RouteListScreen({ type }: RouteListScreenProps) {
       </View>
     ),
     [
+      cardFilterGrade,
+      cardFilterSetter,
       handleDeleteRoute,
       handleEditRoute,
       handleShareJson,
       handleToggleCompleted,
       handleToggleFavorite,
       searchQuery,
-      selectedGrade,
-      selectedSetter,
       stepCounts,
     ]
   );
 
   const hasWallPhoto = Boolean(wall?.imageUri);
-  const activeFilterCount =
-    (selectedGrade !== null ? 1 : 0) +
-    (selectedSetter !== null ? 1 : 0) +
-    (statusFilter !== 'all' ? 1 : 0);
+  const activeFilterCount = useMemo(
+    () => countActiveRouteFilters(filters),
+    [filters]
+  );
   const hasActiveFilters =
     activeFilterCount > 0 || searchQuery.trim().length > 0;
 
   const activeFilterSummary = useMemo(() => {
     const parts: string[] = [];
-    if (statusFilter !== 'all') {
-      parts.push(STATUS_FILTER_LABELS[statusFilter]);
+    if (
+      filters.minGrade !== DEFAULT_ROUTE_FILTERS.minGrade ||
+      filters.maxGrade !== DEFAULT_ROUTE_FILTERS.maxGrade
+    ) {
+      parts.push(
+        filters.minGrade === filters.maxGrade
+          ? filters.minGrade
+          : `${filters.minGrade}–${filters.maxGrade}`
+      );
     }
-    if (selectedGrade !== null) {
-      parts.push(selectedGrade);
+    if (filters.sortBy === 'easiest') {
+      parts.push('Dal più facile');
+    } else if (filters.sortBy === 'hardest') {
+      parts.push('Dal più difficile');
     }
-    if (selectedSetter !== null) {
-      parts.push(selectedSetter);
+    if (filters.setters.length === 1) {
+      parts.push(filters.setters[0]);
+    } else if (filters.setters.length > 1) {
+      parts.push(`${filters.setters.length} tracciatori`);
+    }
+    if (filters.holdIds.length > 0) {
+      parts.push(
+        `${filters.holdIds.length} ${filters.holdIds.length === 1 ? 'presa' : 'prese'}`
+      );
+    }
+    if (filters.onlyNotCompleted) {
+      parts.push('Non chiusi');
+    }
+    if (filters.onlyFavorites) {
+      parts.push('Preferiti');
+    }
+    if (filters.onlyCompleted) {
+      parts.push('Chiusi');
+    }
+    if (filters.onlyCreatedByMe) {
+      parts.push('Creati da me');
     }
     return parts.join(' · ');
-  }, [selectedGrade, selectedSetter, statusFilter]);
+  }, [filters]);
 
   const createLabel = type === 'boulder' ? 'Nuovo Boulder' : 'Nuovo Giro';
   const emptyTitle =
     type === 'boulder' ? 'Nessun boulder salvato' : 'Nessun giro salvato';
-  const isFilterHighlighted = filtersOpen || activeFilterCount > 0;
+  const isFilterHighlighted = filtersModalVisible || activeFilterCount > 0;
 
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
@@ -461,14 +544,13 @@ export function RouteListScreen({ type }: RouteListScreenProps) {
 
       <View style={styles.topRow}>
         <Pressable
-          onPress={handleToggleFilters}
+          onPress={handleOpenFilters}
           accessibilityRole="button"
           accessibilityLabel={
             activeFilterCount > 0
               ? `Filtri, ${activeFilterCount} attivi`
               : 'Filtri'
           }
-          accessibilityState={{ expanded: filtersOpen }}
           style={({ pressed }) => [
             styles.filterPillButton,
             {
@@ -547,130 +629,38 @@ export function RouteListScreen({ type }: RouteListScreenProps) {
         </Pressable>
       </View>
 
-      {filtersOpen ? (
-        <View
-          style={[
-            styles.filterPanel,
-            { backgroundColor: colors.card, borderColor: colors.border },
-          ]}
-        >
-          <View style={styles.filterSection}>
-            <Text style={[styles.filterSectionLabel, { color: colors.mutedText }]}>
-              Stato
-            </Text>
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.statusScrollContent}
-              style={styles.statusScrollView}
-            >
-              {STATUS_FILTER_OPTIONS.map((option) => {
-                const isSelected = statusFilter === option.key;
-                return (
-                  <Pressable
-                    key={option.key}
-                    onPress={() => handleSelectStatus(option.key)}
-                    hitSlop={{ top: 6, bottom: 6 }}
-                    accessibilityRole="button"
-                    accessibilityLabel={`Filtra stato ${option.label}`}
-                    accessibilityState={{ selected: isSelected }}
-                    style={({ pressed }) => [
-                      styles.statusChip,
-                      {
-                        backgroundColor: isSelected
-                          ? colors.accentCta
-                          : colors.surface,
-                        borderColor: isSelected
-                          ? colors.accentCta
-                          : colors.border,
-                      },
-                      pressed && styles.statusChipPressed,
-                    ]}
-                  >
-                    <Text
-                      style={[
-                        styles.statusChipText,
-                        { color: isSelected ? '#FFFFFF' : colors.text },
-                      ]}
-                    >
-                      {option.label}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </ScrollView>
-          </View>
-
-          <View style={styles.filterSection}>
-            <Text style={[styles.filterSectionLabel, { color: colors.mutedText }]}>
-              Grado
-            </Text>
-            <GradeFilterBar
-              selectedGrade={selectedGrade}
-              onSelectGrade={setSelectedGrade}
-            />
-          </View>
-
-          {setters.length > 0 ? (
-            <View style={styles.filterSection}>
-              <Text
-                style={[styles.filterSectionLabel, { color: colors.mutedText }]}
-              >
-                Tracciatore
-              </Text>
-              <SetterFilterBar
-                setters={setters}
-                selectedSetter={selectedSetter}
-                onSelectSetter={setSelectedSetter}
-              />
-            </View>
-          ) : null}
-
-          {activeFilterCount > 0 ? (
-            <View
-              style={[
-                styles.filterPanelFooter,
-                { borderTopColor: colors.divider },
-              ]}
-            >
-              <Pressable
-                onPress={handleResetPanelFilters}
-                hitSlop={8}
-                accessibilityRole="button"
-                accessibilityLabel="Reimposta filtri"
-                style={({ pressed }) => [
-                  styles.resetLinkButton,
-                  { opacity: pressed ? 0.7 : 1 },
-                ]}
-              >
-                <Text
-                  style={[styles.resetLinkText, { color: colors.accentCta }]}
-                >
-                  Reimposta filtri
-                </Text>
-              </Pressable>
-            </View>
-          ) : null}
-        </View>
-      ) : activeFilterCount > 0 ? (
+      {activeFilterCount > 0 ? (
         <View
           style={[
             styles.activeFiltersBar,
             { backgroundColor: colors.card, borderColor: colors.border },
           ]}
         >
-          <Text
-            style={[styles.activeFiltersText, { color: colors.mutedText }]}
-            numberOfLines={1}
+          <Pressable
+            onPress={handleOpenFilters}
+            accessibilityRole="button"
+            accessibilityLabel={`Modifica filtri attivi: ${activeFilterSummary}`}
+            style={({ pressed }) => [
+              styles.activeFiltersSummaryButton,
+              { opacity: pressed ? 0.75 : 1 },
+            ]}
           >
-            Filtri: {activeFilterSummary}
-          </Text>
+            <Text
+              style={[styles.activeFiltersText, { color: colors.mutedText }]}
+              numberOfLines={1}
+            >
+              {activeFilterSummary}
+            </Text>
+          </Pressable>
           <Pressable
             onPress={handleResetPanelFilters}
-            hitSlop={8}
+            hitSlop={10}
             accessibilityRole="button"
             accessibilityLabel="Reimposta filtri attivi"
-            style={({ pressed }) => ({ opacity: pressed ? 0.7 : 1 })}
+            style={({ pressed }) => [
+              styles.resetStripButton,
+              { opacity: pressed ? 0.7 : 1 },
+            ]}
           >
             <Text style={[styles.resetLinkText, { color: colors.accentCta }]}>
               Reimposta
@@ -746,6 +736,23 @@ export function RouteListScreen({ type }: RouteListScreenProps) {
           }
         />
       )}
+
+      <RouteFiltersModal
+        visible={filtersModalVisible}
+        type={type}
+        allRoutes={routes}
+        availableSetters={setters}
+        wall={wall}
+        secondaryWall={secondaryWall}
+        holds={holds}
+        routeHoldIds={routeHoldIds}
+        searchQuery={searchQuery}
+        myDeviceId={cloudSettings?.deviceId}
+        myDefaultSetterName={cloudSettings?.defaultSetterName}
+        initialFilters={filters}
+        onApply={handleApplyFilters}
+        onClose={handleCloseFilters}
+      />
     </View>
   );
 }
@@ -852,62 +859,6 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontWeight: '700',
   },
-  filterPanel: {
-    marginHorizontal: 16,
-    marginBottom: 10,
-    borderRadius: 16,
-    borderWidth: 1,
-    paddingVertical: 10,
-    gap: 8,
-  },
-  filterSection: {
-    gap: 4,
-  },
-  filterSectionLabel: {
-    fontSize: 11,
-    fontWeight: '700',
-    textTransform: 'uppercase',
-    letterSpacing: 0.5,
-    paddingHorizontal: 12,
-  },
-  statusScrollView: {
-    flexGrow: 0,
-  },
-  statusScrollContent: {
-    paddingHorizontal: 12,
-    paddingVertical: 4,
-    gap: 8,
-    alignItems: 'center',
-  },
-  statusChip: {
-    minHeight: 34,
-    paddingHorizontal: 13,
-    paddingVertical: 6,
-    borderRadius: 999,
-    borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  statusChipPressed: {
-    opacity: 0.78,
-    transform: [{ scale: 0.97 }],
-  },
-  statusChipText: {
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  filterPanelFooter: {
-    borderTopWidth: 1,
-    marginTop: 2,
-    paddingTop: 8,
-    paddingHorizontal: 12,
-    flexDirection: 'row',
-    justifyContent: 'flex-end',
-  },
-  resetLinkButton: {
-    paddingVertical: 2,
-    paddingHorizontal: 4,
-  },
   resetLinkText: {
     fontSize: 13,
     fontWeight: '700',
@@ -915,8 +866,9 @@ const styles = StyleSheet.create({
   activeFiltersBar: {
     marginHorizontal: 16,
     marginBottom: 8,
-    paddingHorizontal: 14,
-    paddingVertical: 8,
+    paddingLeft: 14,
+    paddingRight: 10,
+    minHeight: 44,
     borderRadius: 12,
     borderWidth: 1,
     flexDirection: 'row',
@@ -924,8 +876,17 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     gap: 10,
   },
-  activeFiltersText: {
+  activeFiltersSummaryButton: {
     flex: 1,
+    minHeight: 44,
+    justifyContent: 'center',
+  },
+  resetStripButton: {
+    minHeight: 44,
+    paddingHorizontal: 6,
+    justifyContent: 'center',
+  },
+  activeFiltersText: {
     fontSize: 13,
     fontWeight: '600',
   },
