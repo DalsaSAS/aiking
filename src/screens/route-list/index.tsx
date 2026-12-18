@@ -54,6 +54,7 @@ export function RouteListScreen({ type }: RouteListScreenProps) {
   const router = useRouter();
 
   const [wall, setWall] = useState<Wall | null>(null);
+  const [leftWall, setLeftWall] = useState<Wall | null>(null);
   const [secondaryWall, setSecondaryWall] = useState<Wall | null>(null);
   const [holds, setHolds] = useState<Hold[]>([]);
   const [routes, setRoutes] = useState<Route[]>([]);
@@ -96,6 +97,7 @@ export function RouteListScreen({ type }: RouteListScreenProps) {
           getCloudSettings(),
         ]);
         setWall(walls.primary);
+        setLeftWall(walls.left);
         setSecondaryWall(walls.secondary);
         setRoutes(allRoutes);
         setHolds(allHolds);
@@ -708,6 +710,7 @@ export function RouteListScreen({ type }: RouteListScreenProps) {
         allRoutes={routes}
         availableSetters={setters}
         wall={wall}
+        leftWall={leftWall}
         secondaryWall={secondaryWall}
         holds={holds}
         routeHoldIds={routeHoldIds}

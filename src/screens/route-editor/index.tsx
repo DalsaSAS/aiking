@@ -87,6 +87,7 @@ export function RouteEditorScreen() {
   const initialType: RouteType = params.type === 'giro' ? 'giro' : 'boulder';
 
   const [wall, setWall] = useState<Wall | null>(null);
+  const [leftWall, setLeftWall] = useState<Wall | null>(null);
   const [secondaryWall, setSecondaryWall] = useState<Wall | null>(null);
   const [holds, setHolds] = useState<Hold[]>([]);
   const [loading, setLoading] = useState(true);
@@ -137,7 +138,7 @@ export function RouteEditorScreen() {
     let active = true;
     void (async () => {
       try {
-        const [{ primary, secondary }, wallHolds, existingRoute, cloudSettings] =
+        const [{ primary, secondary, left }, wallHolds, existingRoute, cloudSettings] =
           await Promise.all([
             getWalls(),
             listHolds(),
@@ -150,6 +151,7 @@ export function RouteEditorScreen() {
         }
 
         setWall(primary);
+        setLeftWall(left);
         setSecondaryWall(secondary);
         setHolds(wallHolds);
         setLocalDeviceId(cloudSettings.deviceId);
@@ -770,6 +772,7 @@ export function RouteEditorScreen() {
           <View style={styles.canvasWrapper}>
             <WallCanvas
               wall={wall}
+              leftWall={leftWall}
               secondaryWall={secondaryWall}
               holds={holds}
               steps={steps}

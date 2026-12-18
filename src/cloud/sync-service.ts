@@ -1,4 +1,4 @@
-import { WALL_SECONDARY_ID } from '@/constants';
+import { WALL_LEFT_ID, WALL_SECONDARY_ID } from '@/constants';
 import {
   applyCloudPullBatch,
   enqueueSyncItem,
@@ -144,8 +144,13 @@ async function flushPendingSyncQueue(): Promise<{
           pushed += 1;
         } else if (item.action === 'upsert') {
           const wallId = Number(item.entityId);
-          const { primary, secondary } = await getWalls();
-          const targetWall = wallId === WALL_SECONDARY_ID ? secondary : primary;
+          const { primary, secondary, left } = await getWalls();
+          const targetWall =
+            wallId === WALL_SECONDARY_ID
+              ? secondary
+              : wallId === WALL_LEFT_ID
+                ? left
+                : primary;
           if (!targetWall) {
             await removeSyncQueueItem(item.id);
             continue;
@@ -210,11 +215,18 @@ async function performSync(forceFullPull = false): Promise<SyncResult> {
       fetchCloudRoutes(since),
     ]);
 
-    const { primary: localPrimary, secondary: localSecondary } = await getWalls();
+    const {
+      primary: localPrimary,
+      secondary: localSecondary,
+      left: localLeft,
+    } = await getWalls();
     const localWallById = new Map<number, string>();
     if (localPrimary) localWallById.set(localPrimary.id, localPrimary.updatedAt);
     if (localSecondary) {
       localWallById.set(localSecondary.id, localSecondary.updatedAt);
+    }
+    if (localLeft) {
+      localWallById.set(localLeft.id, localLeft.updatedAt);
     }
 
     const wallsWithImages: CloudPullBatch['walls'] = [];
@@ -430,14 +442,14 @@ export async function publishAllLocalDataToCloud(): Promise<{
     throw new Error('Serve il PIN Admin per pubblicare muro, prese e giri locali.');
   }
 
-  const [{ primary, secondary }, holds, routes] = await Promise.all([
+  const [{ primary, secondary, left }, holds, routes] = await Promise.all([
     getWalls(),
     listHolds(),
     listAllRoutesWithSteps(),
   ]);
 
   let wallsPublished = 0;
-  for (const w of [primary, secondary]) {
+  for (const w of [primary, secondary, left]) {
     if (!w) continue;
     const img = await readWallPhotoForCloud(w.imageUri);
     await pushCloudWallUpsert(settings.pin, {

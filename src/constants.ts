@@ -10,8 +10,10 @@ export const DATABASE_NAME = 'aiking.db';
 export const WALL_STORAGE_DIR = 'wall';
 export const WALL_PRIMARY_ID = 1;
 export const WALL_SECONDARY_ID = 2;
+export const WALL_LEFT_ID = 3;
 export const DEFAULT_WALL_NAME = 'Muro principale';
 export const DEFAULT_SECONDARY_WALL_NAME = 'Muro secondario';
+export const DEFAULT_LEFT_WALL_NAME = 'Muro sinistro';
 
 export const DIMMING_OVERLAY_OPACITY = 0.42;
 

@@ -1,6 +1,8 @@
 import {
+  DEFAULT_LEFT_WALL_NAME,
   DEFAULT_SECONDARY_WALL_NAME,
   DEFAULT_WALL_NAME,
+  WALL_LEFT_ID,
   WALL_PRIMARY_ID,
   WALL_SECONDARY_ID,
 } from '@/constants';
@@ -111,13 +113,15 @@ export async function getWall(): Promise<Wall | null> {
 export async function getWalls(): Promise<{
   primary: Wall | null;
   secondary: Wall | null;
+  left: Wall | null;
 }> {
   const state = await getWebState();
   const primary =
     state.walls.find((w) => w.id === WALL_PRIMARY_ID) ?? state.walls[0] ?? null;
   const secondary =
     state.walls.find((w) => w.id === WALL_SECONDARY_ID) ?? null;
-  return { primary, secondary };
+  const left = state.walls.find((w) => w.id === WALL_LEFT_ID) ?? null;
+  return { primary, secondary, left };
 }
 
 export async function saveWallPhoto(
@@ -134,7 +138,9 @@ export async function saveWallPhoto(
   const defaultName =
     wallId === WALL_SECONDARY_ID
       ? DEFAULT_SECONDARY_WALL_NAME
-      : DEFAULT_WALL_NAME;
+      : wallId === WALL_LEFT_ID
+        ? DEFAULT_LEFT_WALL_NAME
+        : DEFAULT_WALL_NAME;
   const saved: Wall = {
     id: wallId,
     name: name?.trim() ? name.trim() : existing?.name ?? defaultName,
@@ -151,13 +157,16 @@ export async function saveWallPhoto(
   return saved;
 }
 
-export async function deleteSecondaryWall(): Promise<void> {
+export async function deleteSideWall(wallId: number): Promise<void> {
+  if (wallId === WALL_PRIMARY_ID) {
+    return;
+  }
   const state = await getWebState();
-  const nextWalls = state.walls.filter((w) => w.id !== WALL_SECONDARY_ID);
-  const nextHolds = state.holds.filter((h) => h.wallId !== WALL_SECONDARY_ID);
+  const nextWalls = state.walls.filter((w) => w.id !== wallId);
+  const nextHolds = state.holds.filter((h) => h.wallId !== wallId);
   const nextRoutes = state.routes.map((r) => ({
     ...r,
-    steps: r.steps.filter((s) => (s.wallId ?? WALL_PRIMARY_ID) !== WALL_SECONDARY_ID),
+    steps: r.steps.filter((s) => (s.wallId ?? WALL_PRIMARY_ID) !== wallId),
   }));
   await persistWebState({
     ...state,
@@ -165,6 +174,14 @@ export async function deleteSecondaryWall(): Promise<void> {
     holds: nextHolds,
     routes: nextRoutes,
   });
+}
+
+export async function deleteSecondaryWall(): Promise<void> {
+  return deleteSideWall(WALL_SECONDARY_ID);
+}
+
+export async function deleteLeftWall(): Promise<void> {
+  return deleteSideWall(WALL_LEFT_ID);
 }
 
 export async function listHolds(wallId?: number): Promise<Hold[]> {
@@ -347,9 +364,10 @@ export async function deleteRoute(id: string): Promise<void> {
 
 export async function exportFullBackupJson(): Promise<string> {
   const state = await getWebState();
-  const { primary: wall, secondary: secondaryWall } = await getWalls();
+  const { primary: wall, secondary: secondaryWall, left: leftWall } = await getWalls();
   const primaryImg = parseDataUri(wall?.imageUri);
   const secondaryImg = parseDataUri(secondaryWall?.imageUri);
+  const leftImg = parseDataUri(leftWall?.imageUri);
 
   const payload: WallBackupPayload = {
     version: 1,
@@ -373,6 +391,18 @@ export async function exportFullBackupJson(): Promise<string> {
             imageHeight: secondaryWall.imageHeight,
             updatedAt: secondaryWall.updatedAt,
             ...secondaryImg,
+          },
+        }
+      : {}),
+    ...(leftWall
+      ? {
+          leftWall: {
+            id: leftWall.id,
+            name: leftWall.name,
+            imageWidth: leftWall.imageWidth,
+            imageHeight: leftWall.imageHeight,
+            updatedAt: leftWall.updatedAt,
+            ...leftImg,
           },
         }
       : {}),
@@ -413,6 +443,19 @@ export async function importFullBackupJson(
       imageWidth: payload.secondaryWall.imageWidth,
       imageHeight: payload.secondaryWall.imageHeight,
       updatedAt: payload.secondaryWall.updatedAt,
+    });
+  }
+  if (payload.leftWall) {
+    nextWalls.push({
+      id: payload.leftWall.id ?? WALL_LEFT_ID,
+      name: payload.leftWall.name,
+      imageUri: base64ToDataUri(
+        payload.leftWall.imageBase64,
+        payload.leftWall.imageExtension
+      ),
+      imageWidth: payload.leftWall.imageWidth,
+      imageHeight: payload.leftWall.imageHeight,
+      updatedAt: payload.leftWall.updatedAt,
     });
   }
 
@@ -565,7 +608,7 @@ export async function applyCloudPullBatch(
   const wallMap = new Map(state.walls.map((w) => [w.id, w]));
   for (const cw of batch.walls) {
     if (cw.deletedAt) {
-      if (cw.id === WALL_SECONDARY_ID) {
+      if (cw.id !== WALL_PRIMARY_ID) {
         wallMap.delete(cw.id);
       }
       continue;

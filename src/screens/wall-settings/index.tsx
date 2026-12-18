@@ -22,8 +22,9 @@ import {
   queueAndPushWallUpsert,
 } from '@/cloud/sync-service';
 import { CloudSyncCard } from '@/components/cloud-sync-card';
-import { WALL_PRIMARY_ID, WALL_SECONDARY_ID } from '@/constants';
+import { WALL_LEFT_ID, WALL_PRIMARY_ID, WALL_SECONDARY_ID } from '@/constants';
 import {
+  deleteLeftWall,
   deleteSecondaryWall,
   exportFullBackupJson,
   getCloudSettings,
@@ -59,6 +60,7 @@ export function WallSettingsScreen() {
   const router = useRouter();
 
   const [wall, setWall] = useState<Wall | null>(null);
+  const [leftWall, setLeftWall] = useState<Wall | null>(null);
   const [secondaryWall, setSecondaryWall] = useState<Wall | null>(null);
   const [holdCount, setHoldCount] = useState(0);
   const [boulderCount, setBoulderCount] = useState(0);
@@ -71,7 +73,7 @@ export function WallSettingsScreen() {
   const loadStats = useCallback(async () => {
     try {
       const [
-        { primary, secondary },
+        { primary, secondary, left },
         holds,
         boulders,
         giri,
@@ -86,6 +88,7 @@ export function WallSettingsScreen() {
         getSyncQueueCount(),
       ]);
       setWall(primary);
+      setLeftWall(left);
       setSecondaryWall(secondary);
       setHoldCount(holds.length);
       setBoulderCount(boulders.length);
@@ -121,7 +124,9 @@ export function WallSettingsScreen() {
           undefined,
           targetWallId
         );
-        if (targetWallId === WALL_SECONDARY_ID) {
+        if (targetWallId === WALL_LEFT_ID) {
+          setLeftWall(saved);
+        } else if (targetWallId === WALL_SECONDARY_ID) {
           setSecondaryWall(saved);
         } else {
           setWall(saved);
@@ -207,9 +212,11 @@ export function WallSettingsScreen() {
         return;
       }
       const title =
-        targetWallId === WALL_SECONDARY_ID
-          ? 'Foto Muro Secondario (a destra)'
-          : 'Foto del Muro';
+        targetWallId === WALL_LEFT_ID
+          ? 'Foto Muro Sinistro (a sinistra)'
+          : targetWallId === WALL_SECONDARY_ID
+            ? 'Foto Muro Secondario (a destra)'
+            : 'Foto del Muro';
       Alert.alert(title, 'Scegli come caricare la foto:', [
         { text: 'Annulla', style: 'cancel' },
         {
@@ -228,6 +235,42 @@ export function WallSettingsScreen() {
     },
     [canEditWall, pickFromCamera, pickFromGallery, requireAdminWallAlert]
   );
+
+  const handleRemoveLeftWall = useCallback(() => {
+    if (!canEditWall) {
+      requireAdminWallAlert();
+      return;
+    }
+    Alert.alert(
+      'Rimuovi muro sinistro',
+      'Vuoi rimuovere il muro sinistro e le eventuali prese/mosse su di esso?',
+      [
+        { text: 'Annulla', style: 'cancel' },
+        {
+          text: 'Rimuovi',
+          style: 'destructive',
+          onPress: () => {
+            void (async () => {
+              setBusyLabel('Rimozione muro sinistro...');
+              try {
+                await deleteLeftWall();
+                setLeftWall(null);
+                await loadStats();
+              } catch (error) {
+                const message =
+                  error instanceof Error
+                    ? error.message
+                    : 'Impossibile rimuovere il muro sinistro.';
+                Alert.alert('Errore', message);
+              } finally {
+                setBusyLabel(null);
+              }
+            })();
+          },
+        },
+      ]
+    );
+  }, [canEditWall, loadStats, requireAdminWallAlert]);
 
   const handleRemoveSecondaryWall = useCallback(() => {
     if (!canEditWall) {
@@ -350,6 +393,7 @@ export function WallSettingsScreen() {
   }, [performImportBackup]);
 
   const hasWallPhoto = Boolean(wall?.imageUri);
+  const hasLeftWall = Boolean(leftWall?.imageUri);
   const hasSecondaryWall = Boolean(secondaryWall?.imageUri);
   const isBusy = busyLabel !== null;
   const isLight = colors.scheme === 'light';
@@ -386,6 +430,17 @@ export function WallSettingsScreen() {
                 transition={150}
               />
               <View style={styles.overlayBadgeRow} pointerEvents="none">
+                {hasLeftWall ? (
+                  <View style={styles.overlaySecondaryPill}>
+                    <View
+                      style={[
+                        styles.overlayStatusDot,
+                        { backgroundColor: ACCENT_EMERALD },
+                      ]}
+                    />
+                    <Text style={styles.overlayPillText}>+ Sinistro</Text>
+                  </View>
+                ) : null}
                 {hasSecondaryWall ? (
                   <View style={styles.overlaySecondaryPill}>
                     <View
@@ -664,6 +719,103 @@ export function WallSettingsScreen() {
               </View>
               <ChevronRightIcon size={18} color={colors.mutedText} />
             </Pressable>
+
+            <View
+              style={[styles.rowDivider, { backgroundColor: colors.divider }]}
+            />
+
+            <Pressable
+              disabled={isBusy}
+              onPress={() => handleChangeWallPhoto(WALL_LEFT_ID)}
+              accessibilityRole="button"
+              accessibilityLabel={
+                hasLeftWall
+                  ? 'Cambia Foto Muro Sinistro'
+                  : 'Aggiungi Muro Sinistro'
+              }
+              accessibilityState={{ disabled: isBusy }}
+              style={({ pressed }) => [
+                styles.actionRow,
+                {
+                  backgroundColor:
+                    pressed && !isBusy ? colors.surface : 'transparent',
+                  opacity: isBusy ? 0.45 : 1,
+                },
+              ]}
+            >
+              <View
+                style={[
+                  styles.actionIconBadge,
+                  { backgroundColor: `${ACCENT_ORANGE}1F` },
+                ]}
+              >
+                <WallIcon size={19} color={ACCENT_ORANGE} />
+              </View>
+              <View style={styles.actionTextColumn}>
+                <Text style={[styles.actionTitle, { color: colors.text }]}>
+                  {hasLeftWall
+                    ? 'Cambia Foto Muro Sinistro'
+                    : 'Aggiungi Muro Sinistro'}
+                </Text>
+                <Text
+                  style={[styles.actionSubtitle, { color: colors.mutedText }]}
+                >
+                  {hasLeftWall && leftWall
+                    ? `${leftWall.imageWidth} × ${leftWall.imageHeight} px · Visibile in creazione e se usato`
+                    : 'Pannello laterale affiancato a sinistra del muro principale'}
+                </Text>
+              </View>
+              <ChevronRightIcon size={18} color={colors.mutedText} />
+            </Pressable>
+
+            {hasLeftWall ? (
+              <>
+                <View
+                  style={[
+                    styles.rowDivider,
+                    { backgroundColor: colors.divider },
+                  ]}
+                />
+                <Pressable
+                  disabled={isBusy}
+                  onPress={handleRemoveLeftWall}
+                  accessibilityRole="button"
+                  accessibilityLabel="Rimuovi Muro Sinistro"
+                  accessibilityState={{ disabled: isBusy }}
+                  style={({ pressed }) => [
+                    styles.actionRow,
+                    {
+                      backgroundColor:
+                        pressed && !isBusy ? colors.surface : 'transparent',
+                      opacity: isBusy ? 0.45 : 1,
+                    },
+                  ]}
+                >
+                  <View
+                    style={[
+                      styles.actionIconBadge,
+                      { backgroundColor: dangerTint },
+                    ]}
+                  >
+                    <TrashIcon size={19} color={colors.danger} />
+                  </View>
+                  <View style={styles.actionTextColumn}>
+                    <Text style={[styles.actionTitle, { color: colors.danger }]}>
+                      Rimuovi Muro Sinistro
+                    </Text>
+                    <Text
+                      style={[
+                        styles.actionSubtitle,
+                        { color: colors.mutedText },
+                      ]}
+                    >
+                      Elimina solo il pannello laterale sinistro
+                    </Text>
+                  </View>
+                  <ChevronRightIcon size={18} color={colors.mutedText} />
+                </Pressable>
+              </>
+            ) : null}
 
             <View
               style={[styles.rowDivider, { backgroundColor: colors.divider }]}

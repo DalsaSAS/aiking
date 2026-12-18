@@ -268,6 +268,8 @@ describe('backup', () => {
     expect(parsed.wall?.imageBase64?.length).toBeGreaterThan(1000);
     expect(parsed.secondaryWall).toBeDefined();
     expect(parsed.secondaryWall?.imageBase64?.length).toBeGreaterThan(1000);
+    expect(parsed.leftWall).toBeDefined();
+    expect(parsed.leftWall?.imageBase64?.length).toBeGreaterThan(1000);
     expect(parsed.holds.length).toBe(662);
     expect(parsed.routes.length).toBe(12);
   });

@@ -42,6 +42,7 @@ export interface RouteFiltersModalProps {
   allRoutes: readonly Route[];
   availableSetters: readonly string[];
   wall: Wall | null;
+  leftWall?: Wall | null;
   secondaryWall: Wall | null;
   holds: readonly Hold[];
   routeHoldIds: Record<string, readonly string[]>;
@@ -83,6 +84,7 @@ export function RouteFiltersModal({
   allRoutes,
   availableSetters,
   wall,
+  leftWall = null,
   secondaryWall,
   holds,
   routeHoldIds,
@@ -711,6 +713,7 @@ export function RouteFiltersModal({
                 <>
                   <WallCanvas
                     wall={wall}
+                    leftWall={leftWall}
                     secondaryWall={secondaryWall}
                     holds={mutableHolds}
                     steps={syntheticSteps}

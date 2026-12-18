@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useCallback, useMemo } from 'react';
 import { StyleSheet, View } from 'react-native';
 import Animated, {
   useAnimatedProps,
@@ -10,6 +10,7 @@ import {
   DIMMING_OVERLAY_OPACITY,
   MATCH_RULE_SYMBOLS,
   STEP_LIMB_TAGS,
+  WALL_LEFT_ID,
   WALL_SECONDARY_ID,
 } from '@/constants';
 import { HOLD_ROLE_COLORS } from '@/theme';
@@ -46,6 +47,7 @@ export interface WallStageRect {
 export interface HoldOverlayProps {
   width: number;
   height: number;
+  leftRect?: WallStageRect | null;
   primaryRect?: WallStageRect;
   secondaryRect?: WallStageRect | null;
   holds: readonly Hold[];
@@ -222,6 +224,7 @@ const AnimatedLassoLayer = React.memo(function AnimatedLassoLayer({
 export const HoldOverlay = React.memo(function HoldOverlay({
   width,
   height,
+  leftRect = null,
   primaryRect: primaryRectProp,
   secondaryRect = null,
   holds,
@@ -238,6 +241,18 @@ export const HoldOverlay = React.memo(function HoldOverlay({
   const primaryRect = useMemo<WallStageRect>(
     () => primaryRectProp ?? { x: 0, width, height },
     [height, primaryRectProp, width]
+  );
+  const resolveWallRect = useCallback(
+    (wallId?: number): WallStageRect | null => {
+      if (wallId === WALL_LEFT_ID) {
+        return leftRect;
+      }
+      if (wallId === WALL_SECONDARY_ID) {
+        return secondaryRect;
+      }
+      return primaryRect;
+    },
+    [leftRect, primaryRect, secondaryRect]
   );
   const badgeScale = useMemo(
     () =>
@@ -282,10 +297,8 @@ export const HoldOverlay = React.memo(function HoldOverlay({
     for (const holdId of Object.keys(groupedSteps)) {
       const hold = holdMap.get(holdId);
       if (!hold) continue;
-      const rect =
-        hold.wallId === WALL_SECONDARY_ID && secondaryRect
-          ? secondaryRect
-          : primaryRect;
+      const rect = resolveWallRect(hold.wallId);
+      if (!rect) continue;
       const hole = geometryToSvgPath(
         hold.geometry,
         rect.width,
@@ -299,27 +312,24 @@ export const HoldOverlay = React.memo(function HoldOverlay({
     if (selectedHoldId && !groupedSteps[selectedHoldId]) {
       const selectedHold = holdMap.get(selectedHoldId);
       if (selectedHold) {
-        const rect =
-          selectedHold.wallId === WALL_SECONDARY_ID && secondaryRect
-            ? secondaryRect
-            : primaryRect;
-        const hole = geometryToSvgPath(
-          selectedHold.geometry,
-          rect.width,
-          rect.height,
-          rect.x,
-          0
-        );
-        if (hole) segments.push(hole);
+        const rect = resolveWallRect(selectedHold.wallId);
+        if (rect) {
+          const hole = geometryToSvgPath(
+            selectedHold.geometry,
+            rect.width,
+            rect.height,
+            rect.x,
+            0
+          );
+          if (hole) segments.push(hole);
+        }
       }
     }
 
     for (const step of freehandSteps) {
       if (step.freehandPath && step.freehandPath.length >= 3) {
-        const rect =
-          step.wallId === WALL_SECONDARY_ID && secondaryRect
-            ? secondaryRect
-            : primaryRect;
+        const rect = resolveWallRect(step.wallId);
+        if (!rect) continue;
         const hole = toClosedFreehandPath(
           step.freehandPath,
           rect.width,
@@ -337,8 +347,7 @@ export const HoldOverlay = React.memo(function HoldOverlay({
     groupedSteps,
     height,
     holdMap,
-    primaryRect,
-    secondaryRect,
+    resolveWallRect,
     selectedHoldId,
     width,
   ]);
@@ -351,10 +360,10 @@ export const HoldOverlay = React.memo(function HoldOverlay({
     return holds
       .filter((hold) => !groupedSteps[hold.id] && hold.id !== selectedHoldId)
       .map((hold) => {
-        const rect =
-          hold.wallId === WALL_SECONDARY_ID && secondaryRect
-            ? secondaryRect
-            : primaryRect;
+        const rect = resolveWallRect(hold.wallId);
+        if (!rect) {
+          return { id: hold.id, path: '' };
+        }
         return {
           id: hold.id,
           path: geometryToSvgPath(hold.geometry, rect.width, rect.height, rect.x, 0),
@@ -365,8 +374,7 @@ export const HoldOverlay = React.memo(function HoldOverlay({
     groupedSteps,
     height,
     holds,
-    primaryRect,
-    secondaryRect,
+    resolveWallRect,
     selectedHoldId,
     showAllHolds,
     width,
@@ -390,10 +398,8 @@ export const HoldOverlay = React.memo(function HoldOverlay({
       const hold = holdMap.get(holdId);
       if (!hold || holdSteps.length === 0) continue;
 
-      const rect =
-        hold.wallId === WALL_SECONDARY_ID && secondaryRect
-          ? secondaryRect
-          : primaryRect;
+      const rect = resolveWallRect(hold.wallId);
+      if (!rect) continue;
       const path = geometryToSvgPath(
         hold.geometry,
         rect.width,
@@ -427,8 +433,7 @@ export const HoldOverlay = React.memo(function HoldOverlay({
     groupedSteps,
     height,
     holdMap,
-    primaryRect,
-    secondaryRect,
+    resolveWallRect,
     selectedHoldId,
     selectedStepOrder,
     width,
@@ -442,10 +447,8 @@ export const HoldOverlay = React.memo(function HoldOverlay({
     return freehandSteps
       .map((step) => {
         const points = step.freehandPath!;
-        const rect =
-          step.wallId === WALL_SECONDARY_ID && secondaryRect
-            ? secondaryRect
-            : primaryRect;
+        const rect = resolveWallRect(step.wallId);
+        if (!rect) return null;
         const path = toClosedFreehandPath(
           points,
           rect.width,
@@ -480,8 +483,7 @@ export const HoldOverlay = React.memo(function HoldOverlay({
   }, [
     freehandSteps,
     height,
-    primaryRect,
-    secondaryRect,
+    resolveWallRect,
     selectedStepOrder,
     width,
   ]);
@@ -570,17 +572,14 @@ export const HoldOverlay = React.memo(function HoldOverlay({
     }
     const hold = holdMap.get(selectedHoldId);
     if (!hold) return '';
-    const rect =
-      hold.wallId === WALL_SECONDARY_ID && secondaryRect
-        ? secondaryRect
-        : primaryRect;
+    const rect = resolveWallRect(hold.wallId);
+    if (!rect) return '';
     return geometryToSvgPath(hold.geometry, rect.width, rect.height, rect.x, 0);
   }, [
     groupedSteps,
     height,
     holdMap,
-    primaryRect,
-    secondaryRect,
+    resolveWallRect,
     selectedHoldId,
     width,
   ]);

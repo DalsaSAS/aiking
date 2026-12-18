@@ -40,6 +40,7 @@ export function WallMapperScreen() {
   const router = useRouter();
 
   const [wall, setWall] = useState<Wall | null>(null);
+  const [leftWall, setLeftWall] = useState<Wall | null>(null);
   const [secondaryWall, setSecondaryWall] = useState<Wall | null>(null);
   const [holds, setHolds] = useState<Hold[]>([]);
   const [loading, setLoading] = useState(true);
@@ -65,12 +66,13 @@ export function WallMapperScreen() {
     let active = true;
     void (async () => {
       try {
-        const [{ primary, secondary }, wallHolds] = await Promise.all([
+        const [{ primary, secondary, left }, wallHolds] = await Promise.all([
           getWalls(),
           listHolds(),
         ]);
         if (active) {
           setWall(primary);
+          setLeftWall(left);
           setSecondaryWall(secondary);
           setHolds(wallHolds);
           const initialScale = computeWallHoldScale(wallHolds);
@@ -356,6 +358,7 @@ export function WallMapperScreen() {
           <View style={styles.canvasWrapper}>
             <WallCanvas
               wall={wall}
+              leftWall={leftWall}
               secondaryWall={secondaryWall}
               holds={holds}
               mode="map_holds"

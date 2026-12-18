@@ -139,6 +139,7 @@ export interface WallBackupPayload {
   exportedAt?: string;
   wall: WallBackupWall | null;
   secondaryWall?: WallBackupWall | null;
+  leftWall?: WallBackupWall | null;
   holds: Hold[];
   routes: RouteWithSteps[];
 }

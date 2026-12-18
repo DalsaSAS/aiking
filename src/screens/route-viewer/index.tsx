@@ -26,6 +26,7 @@ import {
   MATCH_RULE_SYMBOLS,
   STEP_LIMB_TAGS,
   STEP_ROLE_LABELS,
+  WALL_LEFT_ID,
   WALL_PRIMARY_ID,
   WALL_SECONDARY_ID,
 } from '@/constants';
@@ -110,6 +111,7 @@ export function RouteViewerScreen() {
 
   const [activeRouteId, setActiveRouteId] = useState(initialRouteId);
   const [wall, setWall] = useState<Wall | null>(null);
+  const [leftWall, setLeftWall] = useState<Wall | null>(null);
   const [secondaryWall, setSecondaryWall] = useState<Wall | null>(null);
   const [holds, setHolds] = useState<Hold[]>([]);
   const [route, setRoute] = useState<RouteWithSteps | null>(null);
@@ -130,7 +132,7 @@ export function RouteViewerScreen() {
         return;
       }
       try {
-        const [{ primary, secondary }, loadedRoute, wallHolds, settings] =
+        const [{ primary, secondary, left }, loadedRoute, wallHolds, settings] =
           await Promise.all([
             getWalls(),
             getRouteWithSteps(targetId),
@@ -146,6 +148,7 @@ export function RouteViewerScreen() {
             )
           : [];
         setWall(primary);
+        setLeftWall(left);
         setSecondaryWall(secondary);
         setHolds(wallHolds);
         setRoute(loadedRoute);
@@ -237,6 +240,22 @@ export function RouteViewerScreen() {
     return [];
   }, [route, selectedHoldId, selectedStepId, selectedStepOrder]);
 
+  const usesLeftWall = useMemo(() => {
+    if (!route || !leftWall?.imageUri) {
+      return false;
+    }
+    const holdWallById = new Map(holds.map((h) => [h.id, h.wallId]));
+    return route.steps.some((step) => {
+      if (step.wallId === WALL_LEFT_ID) {
+        return true;
+      }
+      if (step.holdId && holdWallById.get(step.holdId) === WALL_LEFT_ID) {
+        return true;
+      }
+      return false;
+    });
+  }, [holds, leftWall?.imageUri, route]);
+
   const usesSecondaryWall = useMemo(() => {
     if (!route || !secondaryWall?.imageUri) {
       return false;
@@ -256,6 +275,7 @@ export function RouteViewerScreen() {
     });
   }, [holds, route, secondaryWall?.imageUri]);
 
+  const visibleLeftWall = usesLeftWall ? leftWall : null;
   const visibleSecondaryWall = usesSecondaryWall ? secondaryWall : null;
 
   const handleTapHold = useCallback((hold: Hold) => {
@@ -691,6 +711,7 @@ export function RouteViewerScreen() {
           <View style={styles.canvasWrapper}>
             <WallCanvas
               wall={wall}
+              leftWall={visibleLeftWall}
               secondaryWall={visibleSecondaryWall}
               holds={holds}
               steps={route.steps}
@@ -885,6 +906,7 @@ export function RouteViewerScreen() {
             <ExportPoster
               ref={posterRef}
               wall={wall}
+              leftWall={visibleLeftWall}
               secondaryWall={visibleSecondaryWall}
               holds={holds}
               route={route}

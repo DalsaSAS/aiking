@@ -305,13 +305,17 @@ export function parseWallBackup(jsonString: string): WallBackupPayload {
     parsed.secondaryWall === undefined || parsed.secondaryWall === null
       ? parsed.secondaryWall
       : parseWallBackupWall(parsed.secondaryWall);
+  const leftWall =
+    parsed.leftWall === undefined || parsed.leftWall === null
+      ? parsed.leftWall
+      : parseWallBackupWall(parsed.leftWall);
 
   if (!Array.isArray(parsed.holds)) {
     throw new Error('Campo "holds" mancante o non valido.');
   }
   const holds = parsed.holds.map((hold, idx) => parseHold(hold, idx));
 
-  if (wall === null && !secondaryWall && holds.length > 0) {
+  if (wall === null && !secondaryWall && !leftWall && holds.length > 0) {
     throw new Error('Backup incoerente: presenti prese senza alcun muro.');
   }
 
@@ -330,6 +334,7 @@ export function parseWallBackup(jsonString: string): WallBackupPayload {
     ...(exportedAt !== undefined ? { exportedAt } : {}),
     wall,
     ...(secondaryWall !== undefined ? { secondaryWall } : {}),
+    ...(leftWall !== undefined ? { leftWall } : {}),
     holds,
     routes,
   };

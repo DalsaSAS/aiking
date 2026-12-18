@@ -10,6 +10,7 @@ import { HoldOverlay } from './hold-overlay';
 
 export interface ExportPosterProps {
   wall: Wall;
+  leftWall?: Wall | null;
   secondaryWall?: Wall | null;
   holds: Hold[];
   route: RouteWithSteps;
@@ -37,8 +38,13 @@ const LEGEND_ITEMS: ReadonlyArray<{
 export const ExportPoster = React.forwardRef<
   React.ComponentRef<typeof View>,
   ExportPosterProps
->(({ wall, secondaryWall = null, holds, route, dimmingEnabled = true }, ref) => {
+>(({ wall, leftWall = null, secondaryWall = null, holds, route, dimmingEnabled = true }, ref) => {
+    const hasLeft = Boolean(leftWall?.imageUri);
     const hasSecondary = Boolean(secondaryWall?.imageUri);
+    const aspectLeft =
+      hasLeft && leftWall && leftWall.imageWidth > 0 && leftWall.imageHeight > 0
+        ? leftWall.imageWidth / leftWall.imageHeight
+        : 0;
     const aspect1 =
       wall.imageWidth > 0 && wall.imageHeight > 0
         ? wall.imageWidth / wall.imageHeight
@@ -47,11 +53,17 @@ export const ExportPoster = React.forwardRef<
       hasSecondary && secondaryWall && secondaryWall.imageWidth > 0 && secondaryWall.imageHeight > 0
         ? secondaryWall.imageWidth / secondaryWall.imageHeight
         : 0;
-    const gap = hasSecondary ? WALL_GAP_PX : 0;
-    const totalAspect = aspect1 + aspect2;
-    const imageHeight = Math.round((POSTER_WIDTH - gap) / totalAspect);
-    const w1 = Math.round(imageHeight * aspect1);
-    const w2 = hasSecondary ? Math.max(1, POSTER_WIDTH - gap - w1) : 0;
+    const gapLeft = hasLeft ? WALL_GAP_PX : 0;
+    const gapRight = hasSecondary ? WALL_GAP_PX : 0;
+    const totalAspect = aspectLeft + aspect1 + aspect2;
+    const imageHeight = Math.round((POSTER_WIDTH - gapLeft - gapRight) / totalAspect);
+    const wLeft = hasLeft ? Math.max(1, Math.round(imageHeight * aspectLeft)) : 0;
+    const w1 = hasSecondary
+      ? Math.max(1, Math.round(imageHeight * aspect1))
+      : Math.max(1, POSTER_WIDTH - wLeft - gapLeft);
+    const x1 = wLeft + gapLeft;
+    const x2 = x1 + w1 + gapRight;
+    const w2 = hasSecondary ? Math.max(1, POSTER_WIDTH - x2) : 0;
 
     return (
       <View
@@ -65,11 +77,25 @@ export const ExportPoster = React.forwardRef<
             { width: POSTER_WIDTH, height: imageHeight },
           ]}
         >
+          {hasLeft && leftWall && wLeft > 0 ? (
+            <Image
+              source={{ uri: leftWall.imageUri }}
+              style={{
+                position: 'absolute',
+                left: 0,
+                top: 0,
+                width: wLeft,
+                height: imageHeight,
+              }}
+              resizeMode="stretch"
+              fadeDuration={0}
+            />
+          ) : null}
           <Image
             source={{ uri: wall.imageUri }}
             style={{
               position: 'absolute',
-              left: 0,
+              left: x1,
               top: 0,
               width: w1,
               height: imageHeight,
@@ -82,7 +108,7 @@ export const ExportPoster = React.forwardRef<
               source={{ uri: secondaryWall.imageUri }}
               style={{
                 position: 'absolute',
-                left: w1 + gap,
+                left: x2,
                 top: 0,
                 width: w2,
                 height: imageHeight,
@@ -94,10 +120,15 @@ export const ExportPoster = React.forwardRef<
           <HoldOverlay
             width={POSTER_WIDTH}
             height={imageHeight}
-            primaryRect={{ x: 0, width: w1, height: imageHeight }}
+            leftRect={
+              hasLeft && wLeft > 0
+                ? { x: 0, width: wLeft, height: imageHeight }
+                : null
+            }
+            primaryRect={{ x: x1, width: w1, height: imageHeight }}
             secondaryRect={
               hasSecondary && w2 > 0
-                ? { x: w1 + gap, width: w2, height: imageHeight }
+                ? { x: x2, width: w2, height: imageHeight }
                 : null
             }
             holds={holds}

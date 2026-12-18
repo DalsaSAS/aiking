@@ -3,6 +3,7 @@ import * as SQLite from 'expo-sqlite';
 import type { SQLiteDatabase } from 'expo-sqlite';
 import {
   DATABASE_NAME,
+  WALL_LEFT_ID,
   WALL_SECONDARY_ID,
   WALL_STORAGE_DIR,
 } from '@/constants';
@@ -127,6 +128,9 @@ async function seedIfEmpty(db: SQLiteDatabase): Promise<void> {
   const secondarySeedUri = seed.secondaryWall
     ? await writeSeedPhoto(seed.secondaryWall, 'wall-secondary-seed')
     : '';
+  const leftSeedUri = seed.leftWall
+    ? await writeSeedPhoto(seed.leftWall, 'wall-left-seed')
+    : '';
 
   await db.withTransactionAsync(async () => {
     const seedWall = seed.wall!;
@@ -171,6 +175,25 @@ async function seedIfEmpty(db: SQLiteDatabase): Promise<void> {
           seed.secondaryWall.imageHeight,
           seed.secondaryWall.updatedAt,
         ]
+      );
+    }
+
+    if (seed.leftWall) {
+      const leftWallId = seed.leftWall.id ?? WALL_LEFT_ID;
+      await db.runAsync(
+        'INSERT OR IGNORE INTO wall (id, name, image_uri, image_width, image_height, updated_at) VALUES (?, ?, ?, ?, ?, ?)',
+        [
+          leftWallId,
+          seed.leftWall.name,
+          leftSeedUri,
+          seed.leftWall.imageWidth,
+          seed.leftWall.imageHeight,
+          seed.leftWall.updatedAt,
+        ]
+      );
+      await db.runAsync(
+        'INSERT OR REPLACE INTO cloud_settings (key, value) VALUES (?, ?)',
+        ['seeded_left_wall_v1', '1']
       );
     }
 
@@ -263,6 +286,53 @@ async function seedSecondaryWallIfMissing(db: SQLiteDatabase): Promise<void> {
   );
 }
 
+async function seedLeftWallIfMissing(db: SQLiteDatabase): Promise<void> {
+  const existingPrimary = await db.getFirstAsync<{ id: number }>(
+    'SELECT id FROM wall ORDER BY id ASC LIMIT 1'
+  );
+  if (!existingPrimary) {
+    return;
+  }
+  const alreadySeeded = await db.getFirstAsync<{ value: string }>(
+    'SELECT value FROM cloud_settings WHERE key = ?',
+    ['seeded_left_wall_v1']
+  );
+  if (alreadySeeded?.value === '1') {
+    return;
+  }
+  const existingLeft = await db.getFirstAsync<{ id: number }>(
+    'SELECT id FROM wall WHERE id = ?',
+    [WALL_LEFT_ID]
+  );
+  if (existingLeft) {
+    await db.runAsync(
+      'INSERT OR REPLACE INTO cloud_settings (key, value) VALUES (?, ?)',
+      ['seeded_left_wall_v1', '1']
+    );
+    return;
+  }
+  const seed = parseWallBackup(JSON.stringify(wallSeedJson));
+  if (!seed.leftWall) {
+    return;
+  }
+  const uri = await writeSeedPhoto(seed.leftWall, 'wall-left-seed');
+  await db.runAsync(
+    'INSERT OR IGNORE INTO wall (id, name, image_uri, image_width, image_height, updated_at) VALUES (?, ?, ?, ?, ?, ?)',
+    [
+      WALL_LEFT_ID,
+      seed.leftWall.name,
+      uri,
+      seed.leftWall.imageWidth,
+      seed.leftWall.imageHeight,
+      seed.leftWall.updatedAt,
+    ]
+  );
+  await db.runAsync(
+    'INSERT OR REPLACE INTO cloud_settings (key, value) VALUES (?, ?)',
+    ['seeded_left_wall_v1', '1']
+  );
+}
+
 async function runMigrations(db: SQLiteDatabase): Promise<void> {
   const routeCols = await db.getAllAsync<{ name: string }>(
     'PRAGMA table_info(routes)'
@@ -303,6 +373,7 @@ async function runMigrations(db: SQLiteDatabase): Promise<void> {
     );
     await seedSecondaryWallIfMissing(db);
   }
+  await seedLeftWallIfMissing(db);
 
   const hasTopGrade = stepCols.some((col) => col.name === 'top_grade');
   if (!hasTopGrade) {

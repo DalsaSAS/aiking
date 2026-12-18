@@ -1,4 +1,4 @@
-import { WALL_PRIMARY_ID, WALL_SECONDARY_ID } from '@/constants';
+import { WALL_LEFT_ID, WALL_PRIMARY_ID, WALL_SECONDARY_ID } from '@/constants';
 import type {
   CloudSettings,
   Hold,
@@ -15,6 +15,7 @@ export interface WebStoreState {
   routes: RouteWithSteps[];
   cloudSettings: CloudSettings;
   syncQueue: SyncQueueItem[];
+  seededLeftWallV1?: boolean;
 }
 
 const IDB_NAME = 'bclimb_web_db';
@@ -76,6 +77,19 @@ function buildSeedState(): WebStoreState {
         updatedAt: seed.secondaryWall.updatedAt,
       });
     }
+    if (seed.leftWall) {
+      walls.push({
+        id: seed.leftWall.id ?? WALL_LEFT_ID,
+        name: seed.leftWall.name,
+        imageUri: base64ToDataUri(
+          seed.leftWall.imageBase64,
+          seed.leftWall.imageExtension
+        ),
+        imageWidth: seed.leftWall.imageWidth,
+        imageHeight: seed.leftWall.imageHeight,
+        updatedAt: seed.leftWall.updatedAt,
+      });
+    }
     holds = seed.holds;
     routes = seed.routes;
   } catch (error) {
@@ -94,6 +108,7 @@ function buildSeedState(): WebStoreState {
       lastSyncedAt: null,
     },
     syncQueue: [],
+    seededLeftWallV1: true,
   };
 }
 
@@ -199,6 +214,31 @@ export async function getWebState(): Promise<WebStoreState> {
         }
         if (!Array.isArray(existing.syncQueue)) {
           existing.syncQueue = [];
+        }
+        if (
+          !existing.seededLeftWallV1 &&
+          !existing.walls.some((w) => w.id === WALL_LEFT_ID)
+        ) {
+          try {
+            const seed = parseWallBackup(JSON.stringify(wallSeedJson));
+            if (seed.leftWall) {
+              existing.walls.push({
+                id: seed.leftWall.id ?? WALL_LEFT_ID,
+                name: seed.leftWall.name,
+                imageUri: base64ToDataUri(
+                  seed.leftWall.imageBase64,
+                  seed.leftWall.imageExtension
+                ),
+                imageWidth: seed.leftWall.imageWidth,
+                imageHeight: seed.leftWall.imageHeight,
+                updatedAt: seed.leftWall.updatedAt,
+              });
+            }
+          } catch {
+            // Ignore seed read failure
+          }
+          existing.seededLeftWallV1 = true;
+          await persistWebState(existing);
         }
         stateCache = existing;
         return existing;
