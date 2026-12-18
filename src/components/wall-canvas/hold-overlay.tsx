@@ -58,6 +58,7 @@ export interface HoldOverlayProps {
   selectedStepOrder?: number | null;
   strokeScale?: number;
   activeLassoPoints?: readonly NormalizedPoint[];
+  activeLassoSvgPath?: string;
   activeLassoPath?: SharedValue<string>;
 }
 
@@ -235,6 +236,7 @@ export const HoldOverlay = React.memo(function HoldOverlay({
   selectedStepOrder = null,
   strokeScale,
   activeLassoPoints,
+  activeLassoSvgPath,
   activeLassoPath,
 }: HoldOverlayProps) {
   const showAllHolds = mode === 'map_holds' || mode === 'edit_route';
@@ -585,11 +587,14 @@ export const HoldOverlay = React.memo(function HoldOverlay({
   ]);
 
   const staticLassoSvgPath = useMemo(() => {
+    if (activeLassoSvgPath) {
+      return activeLassoSvgPath;
+    }
     if (!activeLassoPoints || activeLassoPoints.length === 0) {
       return '';
     }
     return freehandPointsToSvgPath(activeLassoPoints, width, height);
-  }, [activeLassoPoints, height, width]);
+  }, [activeLassoPoints, activeLassoSvgPath, height, width]);
 
   if (width <= 0 || height <= 0) {
     return null;

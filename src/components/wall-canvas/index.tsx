@@ -1,7 +1,13 @@
 import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { type LayoutChangeEvent, StyleSheet, View } from 'react-native';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  type LayoutChangeEvent,
+  Platform,
+  StyleSheet,
+  View,
+  type ViewStyle,
+} from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
   ReduceMotion,
@@ -117,7 +123,9 @@ export function WallCanvas({
   onSwipePrev,
 }: WallCanvasProps) {
   const reducedMotion = useReducedMotion();
+  const containerRef = useRef<React.ComponentRef<typeof View> | null>(null);
   const [containerSize, setContainerSize] = useState({ width: 0, height: 0 });
+  const [webLassoPath, setWebLassoPath] = useState('');
   const holdScale = useMemo(() => computeWallHoldScale(holds), [holds]);
   const hasLeft = Boolean(leftWall?.imageUri);
   const hasSecondary = Boolean(secondaryWall?.imageUri);
@@ -349,6 +357,199 @@ export function WallCanvas({
     [holdScale.lassoEpsilon, onCompleteLasso]
   );
 
+  // On Web, use native DOM Pointer Events for freehand lasso drawing so both mouse and touch
+  // work reliably without browser image-drag interference or SVG useAnimatedProps glitches.
+  useEffect(() => {
+    if (Platform.OS !== 'web' || tool !== 'lasso') {
+      setWebLassoPath('');
+      return;
+    }
+
+    const el = containerRef.current as unknown as HTMLElement | null;
+    if (!el || typeof el.addEventListener !== 'function') {
+      return;
+    }
+
+    let activePointerId: number | null = null;
+    let activeWallId = WALL_PRIMARY_ID;
+    let points: NormalizedPoint[] = [];
+    let currentSvgPath = '';
+    const minStepSq = holdScale.lassoMinStep * holdScale.lassoMinStep;
+
+    const getPanelForWall = (wallId: number): { panelX: number; panelW: number } => {
+      if (wallId === WALL_LEFT_ID && stageMetrics.wLeft > 0) {
+        return { panelX: 0, panelW: stageMetrics.wLeft };
+      }
+      if (wallId === WALL_SECONDARY_ID && stageMetrics.w2 > 0) {
+        return { panelX: stageMetrics.x2, panelW: stageMetrics.w2 };
+      }
+      return { panelX: stageMetrics.x1, panelW: stageMetrics.w1 };
+    };
+
+    const getStagePoint = (e: PointerEvent): { x: number; y: number } | null => {
+      const rect = el.getBoundingClientRect();
+      const ex = e.clientX - rect.left;
+      const ey = e.clientY - rect.top;
+      return toStagePixelPoint(
+        ex,
+        ey,
+        stageMetrics.offsetX,
+        stageMetrics.offsetY,
+        stageMetrics.rw,
+        stageMetrics.rh,
+        translateX.get(),
+        translateY.get(),
+        scale.get(),
+        true
+      );
+    };
+
+    const resetSession = () => {
+      activePointerId = null;
+      points = [];
+      currentSvgPath = '';
+      setWebLassoPath('');
+    };
+
+    const onPointerDown = (e: PointerEvent) => {
+      if (e.pointerType === 'mouse' && e.button !== 0) {
+        return;
+      }
+      if (activePointerId !== null) {
+        return;
+      }
+      const stagePt = getStagePoint(e);
+      if (!stagePt || stageMetrics.rh <= 0) {
+        return;
+      }
+
+      e.preventDefault();
+      try {
+        el.setPointerCapture?.(e.pointerId);
+      } catch {
+        // Ignore if pointer capture is unsupported
+      }
+
+      let wallId = WALL_PRIMARY_ID;
+      let panelX = stageMetrics.x1;
+      let panelW = stageMetrics.w1;
+      if (
+        hasLeft &&
+        stageMetrics.wLeft > 0 &&
+        stagePt.x < stageMetrics.wLeft + stageMetrics.gapLeft * 0.5
+      ) {
+        wallId = WALL_LEFT_ID;
+        panelX = 0;
+        panelW = stageMetrics.wLeft;
+      } else if (
+        hasSecondary &&
+        stageMetrics.w2 > 0 &&
+        stagePt.x >= stageMetrics.x1 + stageMetrics.w1 + stageMetrics.gapRight * 0.5
+      ) {
+        wallId = WALL_SECONDARY_ID;
+        panelX = stageMetrics.x2;
+        panelW = stageMetrics.w2;
+      }
+      if (panelW <= 0) {
+        return;
+      }
+
+      const normPt: NormalizedPoint = {
+        x: clampNumber((stagePt.x - panelX) / panelW, 0, 1),
+        y: clampNumber(stagePt.y / stageMetrics.rh, 0, 1),
+      };
+
+      activePointerId = e.pointerId;
+      activeWallId = wallId;
+      points = [normPt];
+      currentSvgPath = `M ${panelX + normPt.x * panelW} ${normPt.y * stageMetrics.rh}`;
+      setWebLassoPath(currentSvgPath);
+    };
+
+    const onPointerMove = (e: PointerEvent) => {
+      if (activePointerId !== e.pointerId) {
+        return;
+      }
+      const stagePt = getStagePoint(e);
+      if (!stagePt || stageMetrics.rh <= 0) {
+        return;
+      }
+      e.preventDefault();
+
+      const { panelX, panelW } = getPanelForWall(activeWallId);
+      if (panelW <= 0) {
+        return;
+      }
+
+      const pt: NormalizedPoint = {
+        x: clampNumber((stagePt.x - panelX) / panelW, 0, 1),
+        y: clampNumber(stagePt.y / stageMetrics.rh, 0, 1),
+      };
+      const last = points[points.length - 1];
+      if (last) {
+        const dx = pt.x - last.x;
+        const dy = pt.y - last.y;
+        if (dx * dx + dy * dy < minStepSq) {
+          return;
+        }
+      }
+
+      points.push(pt);
+      const drawX = panelX + pt.x * panelW;
+      const drawY = pt.y * stageMetrics.rh;
+      currentSvgPath = currentSvgPath
+        ? `${currentSvgPath} L ${drawX} ${drawY}`
+        : `M ${drawX} ${drawY}`;
+      setWebLassoPath(currentSvgPath);
+    };
+
+    const onPointerUp = (e: PointerEvent) => {
+      if (activePointerId !== e.pointerId) {
+        return;
+      }
+      try {
+        el.releasePointerCapture?.(e.pointerId);
+      } catch {
+        // Ignore
+      }
+      const captured = points;
+      const targetWallId = activeWallId;
+      resetSession();
+      if (captured.length >= 3) {
+        handleLassoOnJS(captured, targetWallId);
+      }
+    };
+
+    const onPointerCancel = (e: PointerEvent) => {
+      if (activePointerId === e.pointerId) {
+        resetSession();
+      }
+    };
+
+    el.addEventListener('pointerdown', onPointerDown, { passive: false });
+    el.addEventListener('pointermove', onPointerMove, { passive: false });
+    el.addEventListener('pointerup', onPointerUp);
+    el.addEventListener('pointercancel', onPointerCancel);
+
+    return () => {
+      el.removeEventListener('pointerdown', onPointerDown);
+      el.removeEventListener('pointermove', onPointerMove);
+      el.removeEventListener('pointerup', onPointerUp);
+      el.removeEventListener('pointercancel', onPointerCancel);
+      resetSession();
+    };
+  }, [
+    handleLassoOnJS,
+    hasLeft,
+    hasSecondary,
+    holdScale.lassoMinStep,
+    scale,
+    stageMetrics,
+    tool,
+    translateX,
+    translateY,
+  ]);
+
   const handleSwipeNextOnJS = useCallback(() => {
     if (!onSwipeNext) return;
     void Haptics.selectionAsync();
@@ -431,7 +632,9 @@ export function WallCanvas({
 
   const panGesture = useMemo(() => {
     const isLasso = tool === 'lasso';
-    const base = Gesture.Pan().minDistance(isLasso ? 2 : 4);
+    const base = Gesture.Pan()
+      .enabled(!(Platform.OS === 'web' && isLasso))
+      .minDistance(isLasso ? 2 : 4);
     if (isLasso) {
       base.maxPointers(1);
     }
@@ -699,9 +902,24 @@ export function WallCanvas({
     ],
   }));
 
+  const webContainerStyle = useMemo<ViewStyle | undefined>(() => {
+    if (Platform.OS !== 'web') {
+      return undefined;
+    }
+    return {
+      touchAction: 'none',
+      userSelect: 'none',
+      cursor: tool === 'lasso' ? 'crosshair' : undefined,
+    } as unknown as ViewStyle;
+  }, [tool]);
+
   return (
     <GestureDetector gesture={composedGesture}>
-      <View style={styles.container} onLayout={handleLayout}>
+      <View
+        ref={containerRef}
+        style={[styles.container, webContainerStyle]}
+        onLayout={handleLayout}
+      >
         {stageMetrics.rw > 0 && stageMetrics.rh > 0 ? (
           <Animated.View
             style={[
@@ -713,46 +931,48 @@ export function WallCanvas({
               animatedStageStyle,
             ]}
           >
-            {hasLeft && leftWall && stageMetrics.wLeft > 0 ? (
+            <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+              {hasLeft && leftWall && stageMetrics.wLeft > 0 ? (
+                <Image
+                  source={{ uri: leftWall.imageUri }}
+                  style={{
+                    position: 'absolute',
+                    left: 0,
+                    top: 0,
+                    width: stageMetrics.wLeft,
+                    height: stageMetrics.rh,
+                  }}
+                  contentFit="fill"
+                  transition={120}
+                />
+              ) : null}
               <Image
-                source={{ uri: leftWall.imageUri }}
+                source={{ uri: wall.imageUri }}
                 style={{
                   position: 'absolute',
-                  left: 0,
+                  left: stageMetrics.x1,
                   top: 0,
-                  width: stageMetrics.wLeft,
+                  width: stageMetrics.w1,
                   height: stageMetrics.rh,
                 }}
                 contentFit="fill"
                 transition={120}
               />
-            ) : null}
-            <Image
-              source={{ uri: wall.imageUri }}
-              style={{
-                position: 'absolute',
-                left: stageMetrics.x1,
-                top: 0,
-                width: stageMetrics.w1,
-                height: stageMetrics.rh,
-              }}
-              contentFit="fill"
-              transition={120}
-            />
-            {hasSecondary && secondaryWall && stageMetrics.w2 > 0 ? (
-              <Image
-                source={{ uri: secondaryWall.imageUri }}
-                style={{
-                  position: 'absolute',
-                  left: stageMetrics.x2,
-                  top: 0,
-                  width: stageMetrics.w2,
-                  height: stageMetrics.rh,
-                }}
-                contentFit="fill"
-                transition={120}
-              />
-            ) : null}
+              {hasSecondary && secondaryWall && stageMetrics.w2 > 0 ? (
+                <Image
+                  source={{ uri: secondaryWall.imageUri }}
+                  style={{
+                    position: 'absolute',
+                    left: stageMetrics.x2,
+                    top: 0,
+                    width: stageMetrics.w2,
+                    height: stageMetrics.rh,
+                  }}
+                  contentFit="fill"
+                  transition={120}
+                />
+              ) : null}
+            </View>
             <HoldOverlay
               width={stageMetrics.rw}
               height={stageMetrics.rh}
@@ -786,7 +1006,12 @@ export function WallCanvas({
               selectedHoldId={selectedHoldId}
               selectedStepOrder={selectedStepOrder}
               strokeScale={holdScale.strokeFactor}
-              activeLassoPath={activeLassoPathSv}
+              activeLassoSvgPath={
+                Platform.OS === 'web' ? webLassoPath : undefined
+              }
+              activeLassoPath={
+                Platform.OS === 'web' ? undefined : activeLassoPathSv
+              }
             />
           </Animated.View>
         ) : null}
