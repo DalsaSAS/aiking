@@ -4,7 +4,9 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   type LayoutChangeEvent,
   Platform,
+  Pressable,
   StyleSheet,
+  Text,
   View,
   type ViewStyle,
 } from 'react-native';
@@ -126,6 +128,7 @@ export function WallCanvas({
   const containerRef = useRef<React.ComponentRef<typeof View> | null>(null);
   const [containerSize, setContainerSize] = useState({ width: 0, height: 0 });
   const [webLassoPath, setWebLassoPath] = useState('');
+  const [webZoomScale, setWebZoomScale] = useState(1);
   const holdScale = useMemo(() => computeWallHoldScale(holds), [holds]);
   const hasLeft = Boolean(leftWall?.imageUri);
   const hasSecondary = Boolean(secondaryWall?.imageUri);
@@ -562,9 +565,167 @@ export function WallCanvas({
     onSwipePrev();
   }, [onSwipePrev]);
 
+  const applyWebZoomAtPoint = useCallback(
+    (rawNextScale: number, focalX?: number, focalY?: number) => {
+      const { cw, ch, rw, rh, offsetX, offsetY } = stageMetrics;
+      if (rw <= 0 || rh <= 0) {
+        return;
+      }
+      const prevScale = scale.get();
+      const nextScale = clampNumber(rawNextScale, MIN_SCALE, MAX_SCALE);
+      if (nextScale <= 1.001) {
+        scale.set(1);
+        translateX.set(0);
+        translateY.set(0);
+        setWebZoomScale(1);
+        return;
+      }
+
+      const stageCx = offsetX + rw / 2;
+      const stageCy = offsetY + rh / 2;
+      const fx = focalX ?? stageCx;
+      const fy = focalY ?? stageCy;
+      const dx = fx - stageCx;
+      const dy = fy - stageCy;
+
+      const rawTx =
+        dx - ((dx - translateX.get()) / Math.max(prevScale, 0.001)) * nextScale;
+      const rawTy =
+        dy - ((dy - translateY.get()) / Math.max(prevScale, 0.001)) * nextScale;
+
+      const clamped = clampTranslation(
+        rawTx,
+        rawTy,
+        nextScale,
+        rw,
+        rh,
+        cw,
+        ch
+      );
+      scale.set(nextScale);
+      translateX.set(clamped.x);
+      translateY.set(clamped.y);
+      setWebZoomScale(Math.round(nextScale * 10) / 10);
+    },
+    [scale, stageMetrics, translateX, translateY]
+  );
+
+  // On Web, intercept wheel / trackpad pinch / Safari gesture events so ONLY the wall zooms
+  // while the browser viewport and selection modals stay at crisp 100% scale.
+  useEffect(() => {
+    if (Platform.OS !== 'web') {
+      return;
+    }
+    const el = containerRef.current as unknown as HTMLElement | null;
+    if (!el || typeof el.addEventListener !== 'function') {
+      return;
+    }
+
+    const onWheel = (e: WheelEvent) => {
+      if (stageMetrics.rw <= 0 || stageMetrics.rh <= 0) {
+        return;
+      }
+      e.preventDefault();
+      const rect = el.getBoundingClientRect();
+      const fx = e.clientX - rect.left;
+      const fy = e.clientY - rect.top;
+      const sensitivity = e.ctrlKey ? 0.012 : 0.0018;
+      const factor = Math.exp(-e.deltaY * sensitivity);
+      applyWebZoomAtPoint(scale.get() * factor, fx, fy);
+    };
+
+    const preventSafariGesture = (e: Event) => {
+      e.preventDefault();
+    };
+
+    let pinchStartDist = 0;
+    let pinchStartScale = 1;
+    let pinchStartTx = 0;
+    let pinchStartTy = 0;
+    let pinchStartFx = 0;
+    let pinchStartFy = 0;
+
+    const getTouchPair = (touches: TouchList) => {
+      const a = touches[0];
+      const b = touches[1];
+      const dist = Math.hypot(b.clientX - a.clientX, b.clientY - a.clientY);
+      const rect = el.getBoundingClientRect();
+      return {
+        dist,
+        fx: (a.clientX + b.clientX) / 2 - rect.left,
+        fy: (a.clientY + b.clientY) / 2 - rect.top,
+      };
+    };
+
+    const onTouchStart = (e: TouchEvent) => {
+      if (e.touches.length === 2) {
+        e.preventDefault();
+        const pair = getTouchPair(e.touches);
+        pinchStartDist = Math.max(1, pair.dist);
+        pinchStartScale = scale.get();
+        pinchStartTx = translateX.get();
+        pinchStartTy = translateY.get();
+        pinchStartFx = pair.fx;
+        pinchStartFy = pair.fy;
+      }
+    };
+
+    const onTouchMove = (e: TouchEvent) => {
+      if (e.touches.length === 2 && pinchStartDist > 0) {
+        e.preventDefault();
+        const { cw, ch, rw, rh, offsetX, offsetY } = stageMetrics;
+        if (rw <= 0 || rh <= 0) return;
+        const pair = getTouchPair(e.touches);
+        const nextScale = clampNumber(
+          pinchStartScale * (pair.dist / pinchStartDist),
+          MIN_SCALE,
+          MAX_SCALE
+        );
+        const stageCx = offsetX + rw / 2;
+        const stageCy = offsetY + rh / 2;
+        const dx0 = pinchStartFx - stageCx;
+        const dy0 = pinchStartFy - stageCy;
+        const dx = pair.fx - stageCx;
+        const dy = pair.fy - stageCy;
+        const rawTx =
+          dx - ((dx0 - pinchStartTx) / Math.max(pinchStartScale, 0.001)) * nextScale;
+        const rawTy =
+          dy - ((dy0 - pinchStartTy) / Math.max(pinchStartScale, 0.001)) * nextScale;
+        const clamped = clampTranslation(rawTx, rawTy, nextScale, rw, rh, cw, ch);
+        scale.set(nextScale);
+        translateX.set(clamped.x);
+        translateY.set(clamped.y);
+        setWebZoomScale(Math.round(nextScale * 10) / 10);
+      }
+    };
+
+    const onTouchEnd = (e: TouchEvent) => {
+      if (e.touches.length < 2) {
+        pinchStartDist = 0;
+      }
+    };
+
+    el.addEventListener('wheel', onWheel, { passive: false });
+    el.addEventListener('gesturestart', preventSafariGesture, { passive: false });
+    el.addEventListener('gesturechange', preventSafariGesture, { passive: false });
+    el.addEventListener('touchstart', onTouchStart, { passive: false });
+    el.addEventListener('touchmove', onTouchMove, { passive: false });
+    el.addEventListener('touchend', onTouchEnd);
+
+    return () => {
+      el.removeEventListener('wheel', onWheel);
+      el.removeEventListener('gesturestart', preventSafariGesture);
+      el.removeEventListener('gesturechange', preventSafariGesture);
+      el.removeEventListener('touchstart', onTouchStart);
+      el.removeEventListener('touchmove', onTouchMove);
+      el.removeEventListener('touchend', onTouchEnd);
+    };
+  }, [applyWebZoomAtPoint, scale, stageMetrics, translateX, translateY]);
+
   const pinchGesture = useMemo(
     () =>
       Gesture.Pinch()
+        .enabled(Platform.OS !== 'web')
         .onStart((e) => {
           savedScale.set(scale.get());
           savedTranslateX.set(translateX.get());
@@ -850,6 +1011,9 @@ export function WallCanvas({
           scale.set(withSpring(1, springConfig));
           translateX.set(withSpring(0, springConfig));
           translateY.set(withSpring(0, springConfig));
+          if (Platform.OS === 'web') {
+            scheduleOnRN(setWebZoomScale, 1);
+          }
         }),
     [reducedMotion, scale, translateX, translateY]
   );
@@ -914,113 +1078,165 @@ export function WallCanvas({
   }, [tool]);
 
   return (
-    <GestureDetector gesture={composedGesture}>
-      <View
-        ref={containerRef}
-        style={[styles.container, webContainerStyle]}
-        onLayout={handleLayout}
-      >
-        {stageMetrics.rw > 0 && stageMetrics.rh > 0 ? (
-          <Animated.View
-            style={[
-              styles.stage,
-              {
-                width: stageMetrics.rw,
-                height: stageMetrics.rh,
-              },
-              animatedStageStyle,
-            ]}
-          >
-            <View pointerEvents="none" style={StyleSheet.absoluteFill}>
-              {hasLeft && leftWall && stageMetrics.wLeft > 0 ? (
+    <View style={styles.root}>
+      <GestureDetector gesture={composedGesture}>
+        <View
+          ref={containerRef}
+          style={[styles.container, webContainerStyle]}
+          onLayout={handleLayout}
+        >
+          {stageMetrics.rw > 0 && stageMetrics.rh > 0 ? (
+            <Animated.View
+              style={[
+                styles.stage,
+                {
+                  width: stageMetrics.rw,
+                  height: stageMetrics.rh,
+                },
+                animatedStageStyle,
+              ]}
+            >
+              <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+                {hasLeft && leftWall && stageMetrics.wLeft > 0 ? (
+                  <Image
+                    source={{ uri: leftWall.imageUri }}
+                    style={{
+                      position: 'absolute',
+                      left: 0,
+                      top: 0,
+                      width: stageMetrics.wLeft,
+                      height: stageMetrics.rh,
+                    }}
+                    contentFit="fill"
+                    transition={120}
+                  />
+                ) : null}
                 <Image
-                  source={{ uri: leftWall.imageUri }}
+                  source={{ uri: wall.imageUri }}
                   style={{
                     position: 'absolute',
-                    left: 0,
+                    left: stageMetrics.x1,
                     top: 0,
-                    width: stageMetrics.wLeft,
+                    width: stageMetrics.w1,
                     height: stageMetrics.rh,
                   }}
                   contentFit="fill"
                   transition={120}
                 />
-              ) : null}
-              <Image
-                source={{ uri: wall.imageUri }}
-                style={{
-                  position: 'absolute',
-                  left: stageMetrics.x1,
-                  top: 0,
+                {hasSecondary && secondaryWall && stageMetrics.w2 > 0 ? (
+                  <Image
+                    source={{ uri: secondaryWall.imageUri }}
+                    style={{
+                      position: 'absolute',
+                      left: stageMetrics.x2,
+                      top: 0,
+                      width: stageMetrics.w2,
+                      height: stageMetrics.rh,
+                    }}
+                    contentFit="fill"
+                    transition={120}
+                  />
+                ) : null}
+              </View>
+              <HoldOverlay
+                width={stageMetrics.rw}
+                height={stageMetrics.rh}
+                leftRect={
+                  hasLeft && stageMetrics.wLeft > 0
+                    ? {
+                        x: 0,
+                        width: stageMetrics.wLeft,
+                        height: stageMetrics.rh,
+                      }
+                    : null
+                }
+                primaryRect={{
+                  x: stageMetrics.x1,
                   width: stageMetrics.w1,
                   height: stageMetrics.rh,
                 }}
-                contentFit="fill"
-                transition={120}
+                secondaryRect={
+                  hasSecondary && stageMetrics.w2 > 0
+                    ? {
+                        x: stageMetrics.x2,
+                        width: stageMetrics.w2,
+                        height: stageMetrics.rh,
+                      }
+                    : null
+                }
+                holds={holds}
+                steps={steps}
+                mode={mode}
+                dimmingEnabled={dimmingEnabled}
+                selectedHoldId={selectedHoldId}
+                selectedStepOrder={selectedStepOrder}
+                strokeScale={holdScale.strokeFactor}
+                activeLassoSvgPath={
+                  Platform.OS === 'web' ? webLassoPath : undefined
+                }
+                activeLassoPath={
+                  Platform.OS === 'web' ? undefined : activeLassoPathSv
+                }
               />
-              {hasSecondary && secondaryWall && stageMetrics.w2 > 0 ? (
-                <Image
-                  source={{ uri: secondaryWall.imageUri }}
-                  style={{
-                    position: 'absolute',
-                    left: stageMetrics.x2,
-                    top: 0,
-                    width: stageMetrics.w2,
-                    height: stageMetrics.rh,
-                  }}
-                  contentFit="fill"
-                  transition={120}
-                />
-              ) : null}
-            </View>
-            <HoldOverlay
-              width={stageMetrics.rw}
-              height={stageMetrics.rh}
-              leftRect={
-                hasLeft && stageMetrics.wLeft > 0
-                  ? {
-                      x: 0,
-                      width: stageMetrics.wLeft,
-                      height: stageMetrics.rh,
-                    }
-                  : null
-              }
-              primaryRect={{
-                x: stageMetrics.x1,
-                width: stageMetrics.w1,
-                height: stageMetrics.rh,
-              }}
-              secondaryRect={
-                hasSecondary && stageMetrics.w2 > 0
-                  ? {
-                      x: stageMetrics.x2,
-                      width: stageMetrics.w2,
-                      height: stageMetrics.rh,
-                    }
-                  : null
-              }
-              holds={holds}
-              steps={steps}
-              mode={mode}
-              dimmingEnabled={dimmingEnabled}
-              selectedHoldId={selectedHoldId}
-              selectedStepOrder={selectedStepOrder}
-              strokeScale={holdScale.strokeFactor}
-              activeLassoSvgPath={
-                Platform.OS === 'web' ? webLassoPath : undefined
-              }
-              activeLassoPath={
-                Platform.OS === 'web' ? undefined : activeLassoPathSv
-              }
-            />
-          </Animated.View>
-        ) : null}
-      </View>
-    </GestureDetector>
+            </Animated.View>
+          ) : null}
+        </View>
+      </GestureDetector>
+
+      {Platform.OS === 'web' && stageMetrics.rw > 0 ? (
+        <View style={styles.webZoomDock} pointerEvents="box-none">
+          <Pressable
+            onPress={() => applyWebZoomAtPoint(scale.get() / 1.35)}
+            disabled={webZoomScale <= 1}
+            accessibilityRole="button"
+            accessibilityLabel="Riduci zoom muro"
+            style={({ pressed }) => [
+              styles.webZoomBtn,
+              webZoomScale <= 1 && styles.webZoomBtnDisabled,
+              pressed && styles.webZoomBtnPressed,
+            ]}
+          >
+            <Text style={styles.webZoomBtnText}>−</Text>
+          </Pressable>
+          {webZoomScale > 1 ? (
+            <Pressable
+              onPress={() => applyWebZoomAtPoint(1)}
+              accessibilityRole="button"
+              accessibilityLabel="Ripristina zoom muro"
+              style={({ pressed }) => [
+                styles.webZoomResetBtn,
+                pressed && styles.webZoomBtnPressed,
+              ]}
+            >
+              <Text style={styles.webZoomResetText}>
+                {webZoomScale.toFixed(1)}×
+              </Text>
+            </Pressable>
+          ) : null}
+          <Pressable
+            onPress={() => applyWebZoomAtPoint(scale.get() * 1.35)}
+            disabled={webZoomScale >= MAX_SCALE}
+            accessibilityRole="button"
+            accessibilityLabel="Aumenta zoom muro"
+            style={({ pressed }) => [
+              styles.webZoomBtn,
+              webZoomScale >= MAX_SCALE && styles.webZoomBtnDisabled,
+              pressed && styles.webZoomBtnPressed,
+            ]}
+          >
+            <Text style={styles.webZoomBtnText}>+</Text>
+          </Pressable>
+        </View>
+      ) : null}
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
+  root: {
+    flex: 1,
+    position: 'relative',
+  },
   container: {
     flex: 1,
     alignItems: 'center',
@@ -1034,5 +1250,50 @@ const styles = StyleSheet.create({
   image: {
     width: '100%',
     height: '100%',
+  },
+  webZoomDock: {
+    position: 'absolute',
+    right: 12,
+    bottom: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: 'rgba(15, 18, 26, 0.78)',
+    borderColor: 'rgba(255, 255, 255, 0.16)',
+    borderWidth: 1,
+    borderRadius: 999,
+    padding: 4,
+  },
+  webZoomBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: 'rgba(255, 255, 255, 0.1)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  webZoomBtnDisabled: {
+    opacity: 0.35,
+  },
+  webZoomBtnPressed: {
+    opacity: 0.72,
+  },
+  webZoomBtnText: {
+    color: '#FFFFFF',
+    fontSize: 18,
+    fontWeight: '700',
+    lineHeight: 20,
+  },
+  webZoomResetBtn: {
+    height: 32,
+    paddingHorizontal: 8,
+    borderRadius: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  webZoomResetText: {
+    color: '#E2E8F0',
+    fontSize: 12,
+    fontWeight: '700',
   },
 });
