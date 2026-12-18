@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
+  Alert,
+  Platform,
   Pressable,
   StyleSheet,
   Text,
@@ -19,6 +21,41 @@ import * as ScreenOrientation from 'expo-screen-orientation';
 import { syncWithCloud } from '@/cloud/sync-service';
 import { initDatabase } from '@/db/database';
 import { useThemeColors } from '@/theme';
+
+if (Platform.OS === 'web' && typeof window !== 'undefined') {
+  Alert.alert = (title, message, buttons) => {
+    const fullText = [title, message].filter(Boolean).join('\n\n');
+    if (!buttons || buttons.length === 0) {
+      window.alert(fullText);
+      return;
+    }
+    if (buttons.length === 1) {
+      window.alert(fullText);
+      buttons[0]?.onPress?.();
+      return;
+    }
+    const nonCancel = buttons.filter((b) => b.style !== 'cancel');
+    if (nonCancel.length === 1) {
+      if (window.confirm(fullText)) {
+        nonCancel[0]?.onPress?.();
+      } else {
+        buttons.find((b) => b.style === 'cancel')?.onPress?.();
+      }
+      return;
+    }
+    const menuText =
+      fullText +
+      '\n\n' +
+      nonCancel.map((b, idx) => `${idx + 1}. ${b.text ?? ''}`).join('\n');
+    const answer = window.prompt(menuText, '1');
+    if (answer === null) {
+      buttons.find((b) => b.style === 'cancel')?.onPress?.();
+      return;
+    }
+    const picked = nonCancel[Number.parseInt(answer.trim(), 10) - 1];
+    picked?.onPress?.();
+  };
+}
 
 export default function RootLayout() {
   const colorScheme = useColorScheme();

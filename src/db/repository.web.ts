@@ -1,0 +1,642 @@
+import {
+  DEFAULT_SECONDARY_WALL_NAME,
+  DEFAULT_WALL_NAME,
+  WALL_PRIMARY_ID,
+  WALL_SECONDARY_ID,
+} from '@/constants';
+import type {
+  CloudSettings,
+  FontGrade,
+  Hold,
+  HoldGeometry,
+  Route,
+  RouteStep,
+  RouteType,
+  RouteWithSteps,
+  SyncActionType,
+  SyncEntityType,
+  SyncQueueItem,
+  Wall,
+  WallBackupPayload,
+} from '@/types/climbing';
+import {
+  parseSingleRoute,
+  parseWallBackup,
+  serializeSingleRoute,
+  serializeWallBackup,
+} from '@/utils/backup';
+import { filterRoutesByGradeAndQuery } from '@/utils/font-grades';
+import {
+  base64ToDataUri,
+  getWebState,
+  persistWebState,
+} from './database.web';
+
+function createId(): string {
+  const randomUuid = globalThis.crypto?.randomUUID?.();
+  if (randomUuid) {
+    return randomUuid;
+  }
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function parseDataUri(uri?: string): {
+  imageBase64?: string;
+  imageExtension?: string;
+} {
+  if (!uri) return {};
+  const match = uri.match(/^data:image\/([a-zA-Z0-9+.-]+);base64,(.+)$/);
+  if (!match) return {};
+  const mimeSub = match[1].toLowerCase();
+  const ext =
+    mimeSub === 'png' ? '.png' : mimeSub === 'webp' ? '.webp' : '.jpg';
+  return { imageBase64: match[2], imageExtension: ext };
+}
+
+async function resolveUriToDataUri(uri: string): Promise<string> {
+  if (!uri || uri.startsWith('data:')) {
+    return uri;
+  }
+  try {
+    const res = await fetch(uri);
+    const blob = await res.blob();
+    return await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onloadend = () => resolve(String(reader.result ?? uri));
+      reader.onerror = () => reject(reader.error);
+      reader.readAsDataURL(blob);
+    });
+  } catch {
+    return uri;
+  }
+}
+
+export interface RouteStepIndex {
+  stepCounts: Record<string, number>;
+  routeHoldIds: Record<string, string[]>;
+}
+
+export interface CloudPullBatch {
+  walls: Array<{
+    id: number;
+    name: string;
+    imageWidth: number;
+    imageHeight: number;
+    updatedAt: string;
+    deletedAt: string | null;
+    imageBase64?: string;
+    imageExtension?: string;
+  }>;
+  holds: Array<{
+    id: string;
+    wallId: number;
+    shapeType: 'circle' | 'polygon';
+    geometry: HoldGeometry;
+    label?: string;
+    deletedAt: string | null;
+  }>;
+  routes: Array<{
+    route: RouteWithSteps;
+    deletedAt: string | null;
+  }>;
+}
+
+export async function getWall(): Promise<Wall | null> {
+  const state = await getWebState();
+  return (
+    state.walls.find((w) => w.id === WALL_PRIMARY_ID) ?? state.walls[0] ?? null
+  );
+}
+
+export async function getWalls(): Promise<{
+  primary: Wall | null;
+  secondary: Wall | null;
+}> {
+  const state = await getWebState();
+  const primary =
+    state.walls.find((w) => w.id === WALL_PRIMARY_ID) ?? state.walls[0] ?? null;
+  const secondary =
+    state.walls.find((w) => w.id === WALL_SECONDARY_ID) ?? null;
+  return { primary, secondary };
+}
+
+export async function saveWallPhoto(
+  sourceUri: string,
+  width: number,
+  height: number,
+  name?: string,
+  wallId: number = WALL_PRIMARY_ID
+): Promise<Wall> {
+  const state = await getWebState();
+  const dataUri = await resolveUriToDataUri(sourceUri);
+  const now = new Date().toISOString();
+  const existing = state.walls.find((w) => w.id === wallId);
+  const defaultName =
+    wallId === WALL_SECONDARY_ID
+      ? DEFAULT_SECONDARY_WALL_NAME
+      : DEFAULT_WALL_NAME;
+  const saved: Wall = {
+    id: wallId,
+    name: name?.trim() ? name.trim() : existing?.name ?? defaultName,
+    imageUri: dataUri,
+    imageWidth: width,
+    imageHeight: height,
+    updatedAt: now,
+  };
+
+  const nextWalls = existing
+    ? state.walls.map((w) => (w.id === wallId ? saved : w))
+    : [...state.walls, saved];
+  await persistWebState({ ...state, walls: nextWalls });
+  return saved;
+}
+
+export async function deleteSecondaryWall(): Promise<void> {
+  const state = await getWebState();
+  const nextWalls = state.walls.filter((w) => w.id !== WALL_SECONDARY_ID);
+  const nextHolds = state.holds.filter((h) => h.wallId !== WALL_SECONDARY_ID);
+  const nextRoutes = state.routes.map((r) => ({
+    ...r,
+    steps: r.steps.filter((s) => (s.wallId ?? WALL_PRIMARY_ID) !== WALL_SECONDARY_ID),
+  }));
+  await persistWebState({
+    ...state,
+    walls: nextWalls,
+    holds: nextHolds,
+    routes: nextRoutes,
+  });
+}
+
+export async function listHolds(wallId?: number): Promise<Hold[]> {
+  const state = await getWebState();
+  if (wallId === undefined) {
+    return [...state.holds];
+  }
+  return state.holds.filter((h) => h.wallId === wallId);
+}
+
+export async function saveHold(
+  hold: Omit<Hold, 'id'> & { id?: string }
+): Promise<Hold> {
+  const state = await getWebState();
+  const created: Hold = {
+    id: hold.id ?? createId(),
+    wallId: hold.wallId,
+    shapeType: hold.shapeType,
+    geometry: hold.geometry,
+    ...(hold.label !== undefined ? { label: hold.label } : {}),
+  };
+  await persistWebState({ ...state, holds: [...state.holds, created] });
+  return created;
+}
+
+export async function updateHold(hold: Hold): Promise<Hold> {
+  const state = await getWebState();
+  const exists = state.holds.some((h) => h.id === hold.id);
+  if (!exists) {
+    throw new Error(`Presa non trovata: ${hold.id}`);
+  }
+  const nextHolds = state.holds.map((h) => (h.id === hold.id ? hold : h));
+  await persistWebState({ ...state, holds: nextHolds });
+  return hold;
+}
+
+export async function deleteHold(id: string): Promise<void> {
+  const state = await getWebState();
+  const nextHolds = state.holds.filter((h) => h.id !== id);
+  const nextRoutes = state.routes.map((r) => ({
+    ...r,
+    steps: r.steps.map((s) => (s.holdId === id ? { ...s, holdId: null } : s)),
+  }));
+  await persistWebState({ ...state, holds: nextHolds, routes: nextRoutes });
+}
+
+export async function listSetters(type?: RouteType): Promise<string[]> {
+  const state = await getWebState();
+  const seen = new Map<string, string>();
+  for (const r of state.routes) {
+    if (type && r.type !== type) continue;
+    const trimmed = r.setterName?.trim();
+    if (!trimmed) continue;
+    const key = trimmed.toLowerCase();
+    if (!seen.has(key)) {
+      seen.set(key, trimmed);
+    }
+  }
+  return Array.from(seen.values()).sort((a, b) =>
+    a.toLowerCase().localeCompare(b.toLowerCase())
+  );
+}
+
+export async function listRoutes(
+  type?: RouteType,
+  gradeFilter?: FontGrade | null,
+  searchQuery?: string,
+  setterFilter?: string | null
+): Promise<Route[]> {
+  const state = await getWebState();
+  const base = state.routes
+    .filter((r) => (!type ? true : r.type === type))
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+    .map(({ steps: _steps, ...route }) => route);
+  return filterRoutesByGradeAndQuery(base, gradeFilter, searchQuery, setterFilter);
+}
+
+export async function getRouteWithSteps(
+  id: string
+): Promise<RouteWithSteps | null> {
+  const state = await getWebState();
+  return state.routes.find((r) => r.id === id) ?? null;
+}
+
+export async function saveRouteWithSteps(
+  route: Omit<Route, 'id' | 'createdAt'> & { id?: string; createdAt?: string },
+  steps: Array<Omit<RouteStep, 'id' | 'routeId'> & { id?: string }>
+): Promise<RouteWithSteps> {
+  const state = await getWebState();
+  const routeId = route.id ?? createId();
+  const nowIso = new Date().toISOString();
+  const existing = state.routes.find((r) => r.id === routeId);
+  const trimmedSetter = route.setterName?.trim();
+
+  const resolvedSteps: RouteStep[] = [...steps]
+    .sort((a, b) => a.stepOrder - b.stepOrder)
+    .map((step) => ({
+      id: step.id ?? createId(),
+      routeId,
+      wallId: step.wallId ?? WALL_PRIMARY_ID,
+      stepOrder: step.stepOrder,
+      holdId: step.holdId,
+      freehandPath: step.freehandPath,
+      role: step.role,
+      ...(step.topGrade !== undefined ? { topGrade: step.topGrade } : {}),
+      limb: step.limb,
+      matchRule: step.matchRule,
+      ...(step.note !== undefined ? { note: step.note } : {}),
+    }));
+
+  const saved: RouteWithSteps = {
+    id: routeId,
+    type: route.type,
+    name: route.name,
+    gradeFont: route.gradeFont,
+    ...(route.secondaryGradeFont !== undefined
+      ? { secondaryGradeFont: route.secondaryGradeFont }
+      : {}),
+    footRule: route.footRule,
+    ...(trimmedSetter && trimmedSetter.length > 0
+      ? { setterName: trimmedSetter }
+      : {}),
+    ...(route.notes !== undefined ? { notes: route.notes } : {}),
+    createdAt: route.createdAt ?? existing?.createdAt ?? nowIso,
+    updatedAt: route.updatedAt ?? nowIso,
+    ...(existing?.ownerDeviceId ?? route.ownerDeviceId
+      ? { ownerDeviceId: existing?.ownerDeviceId ?? route.ownerDeviceId }
+      : {}),
+    isCompleted:
+      route.isCompleted !== undefined
+        ? route.isCompleted
+        : Boolean(existing?.isCompleted),
+    isFavorite:
+      route.isFavorite !== undefined
+        ? route.isFavorite
+        : Boolean(existing?.isFavorite),
+    steps: resolvedSteps,
+  };
+
+  const nextRoutes = existing
+    ? state.routes.map((r) => (r.id === routeId ? saved : r))
+    : [saved, ...state.routes];
+  await persistWebState({ ...state, routes: nextRoutes });
+  return saved;
+}
+
+export async function toggleRouteCompleted(id: string): Promise<boolean> {
+  const state = await getWebState();
+  const target = state.routes.find((r) => r.id === id);
+  if (!target) {
+    throw new Error(`Tracciato non trovato: ${id}`);
+  }
+  const nextVal = !target.isCompleted;
+  const nextRoutes = state.routes.map((r) =>
+    r.id === id ? { ...r, isCompleted: nextVal } : r
+  );
+  await persistWebState({ ...state, routes: nextRoutes });
+  return nextVal;
+}
+
+export async function toggleRouteFavorite(id: string): Promise<boolean> {
+  const state = await getWebState();
+  const target = state.routes.find((r) => r.id === id);
+  if (!target) {
+    throw new Error(`Tracciato non trovato: ${id}`);
+  }
+  const nextVal = !target.isFavorite;
+  const nextRoutes = state.routes.map((r) =>
+    r.id === id ? { ...r, isFavorite: nextVal } : r
+  );
+  await persistWebState({ ...state, routes: nextRoutes });
+  return nextVal;
+}
+
+export async function deleteRoute(id: string): Promise<void> {
+  const state = await getWebState();
+  const nextRoutes = state.routes.filter((r) => r.id !== id);
+  await persistWebState({ ...state, routes: nextRoutes });
+}
+
+export async function exportFullBackupJson(): Promise<string> {
+  const state = await getWebState();
+  const { primary: wall, secondary: secondaryWall } = await getWalls();
+  const primaryImg = parseDataUri(wall?.imageUri);
+  const secondaryImg = parseDataUri(secondaryWall?.imageUri);
+
+  const payload: WallBackupPayload = {
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    wall: wall
+      ? {
+          id: wall.id,
+          name: wall.name,
+          imageWidth: wall.imageWidth,
+          imageHeight: wall.imageHeight,
+          updatedAt: wall.updatedAt,
+          ...primaryImg,
+        }
+      : null,
+    ...(secondaryWall
+      ? {
+          secondaryWall: {
+            id: secondaryWall.id,
+            name: secondaryWall.name,
+            imageWidth: secondaryWall.imageWidth,
+            imageHeight: secondaryWall.imageHeight,
+            updatedAt: secondaryWall.updatedAt,
+            ...secondaryImg,
+          },
+        }
+      : {}),
+    holds: state.holds,
+    routes: state.routes,
+  };
+  return serializeWallBackup(payload);
+}
+
+export async function importFullBackupJson(
+  jsonString: string
+): Promise<Wall | null> {
+  const payload = parseWallBackup(jsonString);
+  const state = await getWebState();
+  const nextWalls: Wall[] = [];
+
+  if (payload.wall) {
+    nextWalls.push({
+      id: payload.wall.id ?? WALL_PRIMARY_ID,
+      name: payload.wall.name,
+      imageUri: base64ToDataUri(
+        payload.wall.imageBase64,
+        payload.wall.imageExtension
+      ),
+      imageWidth: payload.wall.imageWidth,
+      imageHeight: payload.wall.imageHeight,
+      updatedAt: payload.wall.updatedAt,
+    });
+  }
+  if (payload.secondaryWall) {
+    nextWalls.push({
+      id: payload.secondaryWall.id ?? WALL_SECONDARY_ID,
+      name: payload.secondaryWall.name,
+      imageUri: base64ToDataUri(
+        payload.secondaryWall.imageBase64,
+        payload.secondaryWall.imageExtension
+      ),
+      imageWidth: payload.secondaryWall.imageWidth,
+      imageHeight: payload.secondaryWall.imageHeight,
+      updatedAt: payload.secondaryWall.updatedAt,
+    });
+  }
+
+  await persistWebState({
+    ...state,
+    walls: nextWalls,
+    holds: payload.holds,
+    routes: payload.routes,
+  });
+  return nextWalls[0] ?? null;
+}
+
+export async function exportSingleRouteJson(id: string): Promise<string> {
+  const route = await getRouteWithSteps(id);
+  if (!route) {
+    throw new Error(`Tracciato non trovato: ${id}`);
+  }
+  return serializeSingleRoute({
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    route,
+  });
+}
+
+export async function importSingleRouteJson(
+  jsonString: string
+): Promise<RouteWithSteps> {
+  const payload = parseSingleRoute(jsonString);
+  const state = await getWebState();
+  const existingHoldIds = new Set(state.holds.map((h) => h.id));
+  const exists = state.routes.some((r) => r.id === payload.route.id);
+  const routeId = exists ? createId() : payload.route.id;
+
+  const steps = payload.route.steps.map((step) => ({
+    ...step,
+    id: exists ? createId() : step.id,
+    routeId,
+    holdId: step.holdId && existingHoldIds.has(step.holdId) ? step.holdId : null,
+  }));
+
+  return saveRouteWithSteps({ ...payload.route, id: routeId }, steps);
+}
+
+export async function getRouteStepIndex(): Promise<RouteStepIndex> {
+  const state = await getWebState();
+  const stepCounts: Record<string, number> = {};
+  const routeHoldIds: Record<string, string[]> = {};
+
+  for (const r of state.routes) {
+    stepCounts[r.id] = r.steps.length;
+    const set = new Set<string>();
+    for (const s of r.steps) {
+      if (s.holdId) {
+        set.add(s.holdId);
+      }
+    }
+    if (set.size > 0) {
+      routeHoldIds[r.id] = Array.from(set);
+    }
+  }
+  return { stepCounts, routeHoldIds };
+}
+
+export async function listAllRoutesWithSteps(): Promise<RouteWithSteps[]> {
+  const state = await getWebState();
+  return [...state.routes];
+}
+
+export async function readWallPhotoForCloud(
+  uri?: string
+): Promise<{ imageBase64?: string; imageExtension?: string }> {
+  return parseDataUri(uri);
+}
+
+export async function getCloudSettings(): Promise<CloudSettings> {
+  const state = await getWebState();
+  return { ...state.cloudSettings };
+}
+
+export async function saveCloudSettingsPatch(
+  patch: Partial<Omit<CloudSettings, 'deviceId'>>
+): Promise<CloudSettings> {
+  const state = await getWebState();
+  const nextSettings: CloudSettings = {
+    ...state.cloudSettings,
+    ...(patch.pin !== undefined ? { pin: patch.pin } : {}),
+    ...(patch.role !== undefined ? { role: patch.role } : {}),
+    ...(patch.defaultSetterName !== undefined
+      ? { defaultSetterName: patch.defaultSetterName.trim() }
+      : {}),
+    ...(patch.lastSyncedAt !== undefined
+      ? { lastSyncedAt: patch.lastSyncedAt }
+      : {}),
+  };
+  await persistWebState({ ...state, cloudSettings: nextSettings });
+  return nextSettings;
+}
+
+export async function enqueueSyncItem(item: {
+  entityType: SyncEntityType;
+  entityId: string;
+  action: SyncActionType;
+  payloadJson?: string | null;
+}): Promise<void> {
+  const state = await getWebState();
+  const filtered = state.syncQueue.filter(
+    (q) => !(q.entityType === item.entityType && q.entityId === item.entityId)
+  );
+  const nextItem: SyncQueueItem = {
+    id: createId(),
+    entityType: item.entityType,
+    entityId: item.entityId,
+    action: item.action,
+    payloadJson: item.payloadJson ?? null,
+    createdAt: new Date().toISOString(),
+  };
+  await persistWebState({ ...state, syncQueue: [...filtered, nextItem] });
+}
+
+export async function listSyncQueue(): Promise<SyncQueueItem[]> {
+  const state = await getWebState();
+  return [...state.syncQueue];
+}
+
+export async function getSyncQueueCount(): Promise<number> {
+  const state = await getWebState();
+  return state.syncQueue.length;
+}
+
+export async function removeSyncQueueItem(id: string): Promise<void> {
+  const state = await getWebState();
+  await persistWebState({
+    ...state,
+    syncQueue: state.syncQueue.filter((q) => q.id !== id),
+  });
+}
+
+export async function applyCloudPullBatch(
+  batch: CloudPullBatch
+): Promise<{ appliedRoutes: number; removedRoutes: number; appliedHolds: number }> {
+  const state = await getWebState();
+  const pendingRouteIds = new Set(
+    state.syncQueue
+      .filter((q) => q.entityType === 'route')
+      .map((q) => q.entityId)
+  );
+  const hasPendingHolds = state.syncQueue.some((q) => q.entityType === 'holds');
+
+  // 1. Walls
+  const wallMap = new Map(state.walls.map((w) => [w.id, w]));
+  for (const cw of batch.walls) {
+    if (cw.deletedAt) {
+      if (cw.id === WALL_SECONDARY_ID) {
+        wallMap.delete(cw.id);
+      }
+      continue;
+    }
+    const existing = wallMap.get(cw.id);
+    const nextUri = cw.imageBase64
+      ? base64ToDataUri(cw.imageBase64, cw.imageExtension)
+      : existing?.imageUri ?? '';
+    wallMap.set(cw.id, {
+      id: cw.id,
+      name: cw.name,
+      imageUri: nextUri,
+      imageWidth: cw.imageWidth,
+      imageHeight: cw.imageHeight,
+      updatedAt: cw.updatedAt,
+    });
+  }
+
+  // 2. Holds
+  let appliedHolds = 0;
+  const holdMap = new Map(state.holds.map((h) => [h.id, h]));
+  if (!hasPendingHolds) {
+    for (const ch of batch.holds) {
+      if (ch.deletedAt) {
+        holdMap.delete(ch.id);
+      } else {
+        holdMap.set(ch.id, {
+          id: ch.id,
+          wallId: ch.wallId,
+          shapeType: ch.shapeType,
+          geometry: ch.geometry,
+          ...(ch.label ? { label: ch.label } : {}),
+        });
+        appliedHolds += 1;
+      }
+    }
+  }
+
+  // 3. Routes (preserving local isCompleted / isFavorite!)
+  let appliedRoutes = 0;
+  let removedRoutes = 0;
+  const routeMap = new Map(state.routes.map((r) => [r.id, r]));
+
+  for (const entry of batch.routes) {
+    const id = entry.route.id;
+    if (pendingRouteIds.has(id)) {
+      continue;
+    }
+    if (entry.deletedAt) {
+      if (routeMap.delete(id)) {
+        removedRoutes += 1;
+      }
+      continue;
+    }
+    const existing = routeMap.get(id);
+    routeMap.set(id, {
+      ...entry.route,
+      isCompleted: Boolean(existing?.isCompleted),
+      isFavorite: Boolean(existing?.isFavorite),
+    });
+    appliedRoutes += 1;
+  }
+
+  await persistWebState({
+    ...state,
+    walls: Array.from(wallMap.values()).sort((a, b) => a.id - b.id),
+    holds: Array.from(holdMap.values()),
+    routes: Array.from(routeMap.values()).sort((a, b) =>
+      b.createdAt.localeCompare(a.createdAt)
+    ),
+  });
+
+  return { appliedRoutes, removedRoutes, appliedHolds };
+}

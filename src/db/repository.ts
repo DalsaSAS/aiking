@@ -885,6 +885,41 @@ export async function importSingleRouteJson(
 // Cloud Settings, Offline Sync Queue & Non-Destructive Cloud Merge Helpers
 // ============================================================================
 
+export interface RouteStepIndex {
+  stepCounts: Record<string, number>;
+  routeHoldIds: Record<string, string[]>;
+}
+
+export async function getRouteStepIndex(): Promise<RouteStepIndex> {
+  const db = await getDatabase();
+  const rows = await db.getAllAsync<{
+    route_id: string;
+    hold_id: string | null;
+  }>('SELECT route_id, hold_id FROM route_steps');
+
+  const stepCounts: Record<string, number> = {};
+  const holdSets = new Map<string, Set<string>>();
+
+  for (const row of rows) {
+    stepCounts[row.route_id] = (stepCounts[row.route_id] ?? 0) + 1;
+    if (row.hold_id) {
+      let set = holdSets.get(row.route_id);
+      if (!set) {
+        set = new Set<string>();
+        holdSets.set(row.route_id, set);
+      }
+      set.add(row.hold_id);
+    }
+  }
+
+  const routeHoldIds: Record<string, string[]> = {};
+  for (const [routeId, holdSet] of holdSets) {
+    routeHoldIds[routeId] = Array.from(holdSet);
+  }
+
+  return { stepCounts, routeHoldIds };
+}
+
 export async function listAllRoutesWithSteps(): Promise<RouteWithSteps[]> {
   const db = await getDatabase();
   const routeRows = await db.getAllAsync<RouteRow>(

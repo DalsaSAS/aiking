@@ -2,6 +2,7 @@ import React, { useCallback, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -311,8 +312,10 @@ export function WallSettingsScreen() {
       }
 
       setBusyLabel('Importazione backup...');
-      const pickedFile = new File(result.assets[0].uri);
-      const jsonString = await pickedFile.text();
+      const jsonString =
+        Platform.OS === 'web'
+          ? await (await fetch(result.assets[0].uri)).text()
+          : await new File(result.assets[0].uri).text();
       await importFullBackupJson(jsonString);
       await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       await loadStats();

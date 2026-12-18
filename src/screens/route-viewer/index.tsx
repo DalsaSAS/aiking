@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ActivityIndicator,
   Alert,
+  Platform,
   Pressable,
   StatusBar,
   StyleSheet,
@@ -479,6 +480,13 @@ export function RouteViewerScreen() {
   }, []);
 
   const handleExportPng = useCallback(async () => {
+    if (Platform.OS === 'web') {
+      Alert.alert(
+        'Esporta immagine su Web',
+        'Su browser usa lo screenshot del dispositivo oppure tocca "Condividi JSON" per scaricare il file del tracciato.'
+      );
+      return;
+    }
     if (!route || !wall || exporting || !posterRef.current) {
       return;
     }

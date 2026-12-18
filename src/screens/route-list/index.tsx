@@ -16,11 +16,11 @@ import { canCreateRoute, canModifyRoute } from '@/cloud/permissions';
 import { queueAndPushRouteDelete, syncWithCloud } from '@/cloud/sync-service';
 import { RouteCard } from '@/components/route-card';
 import { RouteFiltersModal } from '@/components/route-filters-modal';
-import { getDatabase } from '@/db/database';
 import {
   deleteRoute,
   exportSingleRouteJson,
   getCloudSettings,
+  getRouteStepIndex,
   getWalls,
   listHolds,
   listRoutes,
@@ -47,41 +47,6 @@ import {
 
 export interface RouteListScreenProps {
   type: RouteType;
-}
-
-interface RouteStepIndex {
-  stepCounts: Record<string, number>;
-  routeHoldIds: Record<string, string[]>;
-}
-
-async function fetchRouteStepIndex(): Promise<RouteStepIndex> {
-  const db = await getDatabase();
-  const rows = await db.getAllAsync<{
-    route_id: string;
-    hold_id: string | null;
-  }>('SELECT route_id, hold_id FROM route_steps');
-
-  const stepCounts: Record<string, number> = {};
-  const holdSets = new Map<string, Set<string>>();
-
-  for (const row of rows) {
-    stepCounts[row.route_id] = (stepCounts[row.route_id] ?? 0) + 1;
-    if (row.hold_id) {
-      let set = holdSets.get(row.route_id);
-      if (!set) {
-        set = new Set<string>();
-        holdSets.set(row.route_id, set);
-      }
-      set.add(row.hold_id);
-    }
-  }
-
-  const routeHoldIds: Record<string, string[]> = {};
-  for (const [routeId, holdSet] of holdSets) {
-    routeHoldIds[routeId] = Array.from(holdSet);
-  }
-
-  return { stepCounts, routeHoldIds };
 }
 
 export function RouteListScreen({ type }: RouteListScreenProps) {
@@ -126,7 +91,7 @@ export function RouteListScreen({ type }: RouteListScreenProps) {
           getWalls(),
           listRoutes(type),
           listHolds(),
-          fetchRouteStepIndex(),
+          getRouteStepIndex(),
           listSetters(type),
           getCloudSettings(),
         ]);
