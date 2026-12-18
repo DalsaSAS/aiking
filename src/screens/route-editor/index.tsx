@@ -50,6 +50,7 @@ import type {
   Wall,
 } from '@/types/climbing';
 import { FONT_GRADES, getGradeRangeColor } from '@/utils/font-grades';
+import { consumePendingImportedRouteDraft } from '@/utils/pending-route-draft';
 
 interface StepDraft {
   isNew: boolean;
@@ -81,9 +82,14 @@ function sortSteps(list: readonly RouteStep[]): RouteStep[] {
 export function RouteEditorScreen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
-  const params = useLocalSearchParams<{ id?: string; type?: string }>();
+  const params = useLocalSearchParams<{
+    id?: string;
+    type?: string;
+    imported?: string;
+  }>();
 
   const routeIdParam = typeof params.id === 'string' ? params.id : undefined;
+  const importedParam = params.imported === '1';
   const initialType: RouteType = params.type === 'giro' ? 'giro' : 'boulder';
 
   const [wall, setWall] = useState<Wall | null>(null);
@@ -133,6 +139,7 @@ export function RouteEditorScreen() {
     existingSteps: RouteStep[];
   } | null>(null);
   const [draftStep, setDraftStep] = useState<StepDraft | null>(null);
+  const [aiImportBanner, setAiImportBanner] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -170,6 +177,34 @@ export function RouteEditorScreen() {
           setNotes(existingRoute.notes ?? '');
           setSteps(sortSteps(existingRoute.steps));
           setMetadataExpanded(false);
+        } else if (importedParam) {
+          const importedDraft = consumePendingImportedRouteDraft();
+          if (importedDraft) {
+            setRouteType(importedDraft.type);
+            setFootRule(getDefaultFootRule(importedDraft.type));
+            if (importedDraft.name) {
+              setName(importedDraft.name);
+            }
+            if (importedDraft.gradeFont) {
+              setGradeFont(importedDraft.gradeFont);
+            }
+            if (importedDraft.secondaryGradeFont) {
+              setSecondaryGradeFont(importedDraft.secondaryGradeFont);
+            }
+            setSetterName(
+              importedDraft.setterName ?? cloudSettings.defaultSetterName ?? ''
+            );
+            if (importedDraft.notes) {
+              setNotes(importedDraft.notes);
+            }
+            setSteps(sortSteps(importedDraft.steps));
+            setMetadataExpanded(!importedDraft.name);
+            setAiImportBanner(
+              `AI: ${importedDraft.steps.length} passaggi rilevati (${importedDraft.matchedHoldCount} prese agganciate). Controlla e premi Salva.`
+            );
+          } else if (cloudSettings.defaultSetterName) {
+            setSetterName(cloudSettings.defaultSetterName);
+          }
         } else if (cloudSettings.defaultSetterName) {
           setSetterName(cloudSettings.defaultSetterName);
         }
@@ -189,7 +224,7 @@ export function RouteEditorScreen() {
     return () => {
       active = false;
     };
-  }, [routeIdParam]);
+  }, [importedParam, routeIdParam]);
 
   const nextStepOrder = useMemo(() => {
     const numbered = steps
@@ -769,6 +804,22 @@ export function RouteEditorScreen() {
             ) : null}
           </View>
 
+          {aiImportBanner ? (
+            <View style={styles.aiBanner}>
+              <Text style={styles.aiBannerText} numberOfLines={2}>
+                {aiImportBanner}
+              </Text>
+              <Pressable
+                onPress={() => setAiImportBanner(null)}
+                hitSlop={8}
+                accessibilityRole="button"
+                accessibilityLabel="Chiudi avviso AI"
+              >
+                <Text style={styles.aiBannerClose}>✕</Text>
+              </Pressable>
+            </View>
+          ) : null}
+
           <View style={styles.canvasWrapper}>
             <WallCanvas
               wall={wall}
@@ -1181,6 +1232,29 @@ const styles = StyleSheet.create({
     borderColor: 'rgba(255,255,255,0.55)',
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  aiBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    backgroundColor: '#241B3A',
+    borderBottomColor: '#4C3680',
+    borderBottomWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+  },
+  aiBannerText: {
+    flex: 1,
+    color: '#EDE9FE',
+    fontSize: 12,
+    fontWeight: '600',
+    lineHeight: 16,
+  },
+  aiBannerClose: {
+    color: '#C4B5FD',
+    fontSize: 14,
+    fontWeight: '700',
+    paddingHorizontal: 4,
   },
   savePillDisabled: {
     opacity: 0.5,

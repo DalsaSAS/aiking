@@ -6,6 +6,7 @@
  */
 export const SUPABASE_URL = 'https://rhbrlvyrfwgjkkhgkyui.supabase.co';
 export const SUPABASE_ANON_KEY = 'sb_publishable__f_EY31UYCnWE2h_ckSmMg_HE0Ho2Zl';
+export const PHOTO_IMPORT_API_BASE_URL = 'https://aiking.expo.app';
 
 export function isCloudConfigured(): boolean {
   return (

@@ -2,6 +2,7 @@ import React, { useCallback, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  Modal,
   Platform,
   Pressable,
   ScrollView,
@@ -16,7 +17,8 @@ import { Image } from 'expo-image';
 import * as ImagePicker from 'expo-image-picker';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { isCloudConfigured } from '@/cloud/config';
-import { canManageWallAndHolds } from '@/cloud/permissions';
+import { canCreateRoute, canManageWallAndHolds } from '@/cloud/permissions';
+import { analyzeRoutePhotoWithAi } from '@/cloud/photo-import-client';
 import {
   queueAndPushSecondaryWallDelete,
   queueAndPushWallUpsert,
@@ -41,19 +43,24 @@ import {
   CameraIcon,
   ChevronRightIcon,
   DownloadIcon,
+  LockIcon,
   MapHoldsIcon,
   RockWallIcon,
+  SparklesIcon,
   TrashIcon,
   UploadIcon,
   WallIcon,
 } from '@/screens/shared/icons';
 import { useThemeColors } from '@/theme';
-import type { CloudSettings, Wall } from '@/types/climbing';
+import type { CloudSettings, RouteType, Wall } from '@/types/climbing';
+import { setPendingImportedRouteDraft } from '@/utils/pending-route-draft';
+import { buildImportedRouteDraft } from '@/utils/photo-route-import';
 
 const ACCENT_SKY = '#0EA5E9';
 const ACCENT_ORANGE = '#F97316';
 const ACCENT_CRIMSON = '#EC1C3E';
 const ACCENT_EMERALD = '#10B981';
+const ACCENT_VIOLET = '#8B5CF6';
 
 export function WallSettingsScreen() {
   const colors = useThemeColors();
@@ -69,6 +76,8 @@ export function WallSettingsScreen() {
   const [pendingSyncCount, setPendingSyncCount] = useState(0);
   const [loading, setLoading] = useState(true);
   const [busyLabel, setBusyLabel] = useState<string | null>(null);
+  const [photoImportModalVisible, setPhotoImportModalVisible] = useState(false);
+  const [photoImportType, setPhotoImportType] = useState<RouteType>('giro');
 
   const loadStats = useCallback(async () => {
     try {
@@ -197,6 +206,11 @@ export function WallSettingsScreen() {
     cloudSettings ?? { role: 'viewer' },
     isCloudConfigured()
   );
+  const canImportFromPhoto =
+    canCreateRoute(
+      cloudSettings ?? { role: 'viewer' },
+      isCloudConfigured()
+    ) && Boolean(cloudSettings?.pin?.trim());
 
   const requireAdminWallAlert = useCallback(() => {
     Alert.alert(
@@ -204,6 +218,132 @@ export function WallSettingsScreen() {
       'Per cambiare le foto del muro o mappare le prese inserisci prima il PIN Admin nella sezione Cloud Condiviso.'
     );
   }, []);
+
+  const handleOpenPhotoImport = useCallback(() => {
+    if (!canImportFromPhoto) {
+      Alert.alert(
+        'Codice Amico richiesto',
+        'Questa funzione è riservata a chi possiede il Codice Amico (o Admin). Inseriscilo prima nella sezione Cloud Condiviso qui sopra.'
+      );
+      return;
+    }
+    if (!wall || !wall.imageUri) {
+      Alert.alert(
+        'Foto muro mancante',
+        'Carica prima la foto del muro principale per poter importare un tracciato da foto.'
+      );
+      return;
+    }
+    void Haptics.selectionAsync();
+    setPhotoImportModalVisible(true);
+  }, [canImportFromPhoto, wall]);
+
+  const runPhotoImportFromAsset = useCallback(
+    async (asset: ImagePicker.ImagePickerAsset, targetType: RouteType) => {
+      const pin = cloudSettings?.pin?.trim() ?? '';
+      if (!pin || !wall?.imageUri) {
+        Alert.alert(
+          'Codice Amico richiesto',
+          'Inserisci prima il Codice Amico o Admin nella sezione Cloud Condiviso.'
+        );
+        return;
+      }
+
+      setBusyLabel('Analisi AI del foglio in corso...');
+      try {
+        const [analysis, allHolds] = await Promise.all([
+          analyzeRoutePhotoWithAi({
+            pin,
+            paperPhotoUri: asset.uri,
+            paperPhotoBase64: asset.base64,
+            paperPhotoMimeType: asset.mimeType,
+            referenceWallUri: wall.imageUri,
+          }),
+          listHolds(),
+        ]);
+
+        const draft = buildImportedRouteDraft(analysis, allHolds, targetType);
+        if (draft.steps.length === 0) {
+          Alert.alert(
+            'Nessuna presa rilevata',
+            'L’AI non ha riconosciuto prese segnate sul foglio. Prova con una foto più nitida e ben illuminata.'
+          );
+          return;
+        }
+
+        setPendingImportedRouteDraft(draft);
+        await Haptics.notificationAsync(
+          Haptics.NotificationFeedbackType.Success
+        );
+        router.push({
+          pathname: '/route-editor',
+          params: { type: targetType, imported: '1' },
+        });
+      } catch (error) {
+        const message =
+          error instanceof Error
+            ? error.message
+            : 'Impossibile analizzare la foto del foglio.';
+        Alert.alert('Errore importazione AI', message);
+      } finally {
+        setBusyLabel(null);
+      }
+    },
+    [cloudSettings?.pin, router, wall?.imageUri]
+  );
+
+  const pickRouteSheetPhoto = useCallback(
+    async (source: 'gallery' | 'camera') => {
+      setPhotoImportModalVisible(false);
+      try {
+        if (source === 'camera') {
+          const perm = await ImagePicker.requestCameraPermissionsAsync();
+          if (!perm.granted) {
+            Alert.alert(
+              'Permesso richiesto',
+              'Consenti l’accesso alla fotocamera per fotografare il foglio.'
+            );
+            return;
+          }
+          const result = await ImagePicker.launchCameraAsync({
+            mediaTypes: ['images'],
+            allowsEditing: false,
+            quality: 0.72,
+            base64: true,
+          });
+          if (!result.canceled && result.assets.length > 0) {
+            await runPhotoImportFromAsset(result.assets[0], photoImportType);
+          }
+          return;
+        }
+
+        const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+        if (!perm.granted) {
+          Alert.alert(
+            'Permesso richiesto',
+            'Consenti l’accesso alla galleria per scegliere la foto del foglio.'
+          );
+          return;
+        }
+        const result = await ImagePicker.launchImageLibraryAsync({
+          mediaTypes: ['images'],
+          allowsEditing: false,
+          quality: 0.72,
+          base64: true,
+        });
+        if (!result.canceled && result.assets.length > 0) {
+          await runPhotoImportFromAsset(result.assets[0], photoImportType);
+        }
+      } catch (error) {
+        const message =
+          error instanceof Error
+            ? error.message
+            : 'Impossibile selezionare la foto.';
+        Alert.alert('Errore foto', message);
+      }
+    },
+    [photoImportType, runPhotoImportFromAsset]
+  );
 
   const handleChangeWallPhoto = useCallback(
     (targetWallId: number = WALL_PRIMARY_ID) => {
@@ -682,6 +822,75 @@ export function WallSettingsScreen() {
           <View style={styles.groupCardInner}>
             <Pressable
               disabled={isBusy}
+              onPress={handleOpenPhotoImport}
+              accessibilityRole="button"
+              accessibilityLabel="Importa Giro da Foto (AI)"
+              accessibilityState={{ disabled: isBusy }}
+              style={({ pressed }) => [
+                styles.actionRow,
+                {
+                  backgroundColor:
+                    pressed && !isBusy ? colors.surface : 'transparent',
+                  opacity: isBusy ? 0.45 : canImportFromPhoto ? 1 : 0.72,
+                },
+              ]}
+            >
+              <View
+                style={[
+                  styles.actionIconBadge,
+                  { backgroundColor: `${ACCENT_VIOLET}1F` },
+                ]}
+              >
+                <SparklesIcon size={19} color={ACCENT_VIOLET} />
+              </View>
+              <View style={styles.actionTextColumn}>
+                <View style={styles.actionTitleRow}>
+                  <Text style={[styles.actionTitle, { color: colors.text }]}>
+                    Importa Giro da Foto (AI)
+                  </Text>
+                  {!canImportFromPhoto ? (
+                    <View
+                      style={[
+                        styles.lockBadge,
+                        {
+                          backgroundColor: colors.surface,
+                          borderColor: colors.border,
+                        },
+                      ]}
+                    >
+                      <LockIcon size={12} color={colors.mutedText} />
+                      <Text
+                        style={[
+                          styles.lockBadgeText,
+                          { color: colors.mutedText },
+                        ]}
+                      >
+                        Amici
+                      </Text>
+                    </View>
+                  ) : null}
+                </View>
+                <Text
+                  style={[styles.actionSubtitle, { color: colors.mutedText }]}
+                >
+                  {canImportFromPhoto
+                    ? 'Fotografa un foglio del muro annotato e precompila il tracciato'
+                    : 'Richiede Codice Amico (o Admin) nel Cloud Condiviso'}
+                </Text>
+              </View>
+              {canImportFromPhoto ? (
+                <ChevronRightIcon size={18} color={colors.mutedText} />
+              ) : (
+                <LockIcon size={16} color={colors.mutedText} />
+              )}
+            </Pressable>
+
+            <View
+              style={[styles.rowDivider, { backgroundColor: colors.divider }]}
+            />
+
+            <Pressable
+              disabled={isBusy}
               onPress={() => handleChangeWallPhoto(WALL_PRIMARY_ID)}
               accessibilityRole="button"
               accessibilityLabel={
@@ -1010,6 +1219,153 @@ export function WallSettingsScreen() {
           </View>
         </View>
       </View>
+
+      <Modal
+        visible={photoImportModalVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setPhotoImportModalVisible(false)}
+      >
+        <View style={styles.importModalBackdrop}>
+          <View
+            style={[
+              styles.importModalCard,
+              { backgroundColor: colors.card, borderColor: colors.border },
+            ]}
+          >
+            <View style={styles.importModalHeader}>
+              <View
+                style={[
+                  styles.actionIconBadge,
+                  { backgroundColor: `${ACCENT_VIOLET}1F` },
+                ]}
+              >
+                <SparklesIcon size={20} color={ACCENT_VIOLET} />
+              </View>
+              <View style={styles.actionTextColumn}>
+                <Text style={[styles.importModalTitle, { color: colors.text }]}>
+                  Importa da Foto (AI)
+                </Text>
+                <Text
+                  style={[styles.actionSubtitle, { color: colors.mutedText }]}
+                >
+                  Fotografa il foglio del muro principale (anche ruotato).
+                </Text>
+              </View>
+            </View>
+
+            <View style={styles.importTypeRow}>
+              {(
+                [
+                  { id: 'giro', label: 'Giro' },
+                  { id: 'boulder', label: 'Boulder' },
+                ] as const
+              ).map((option) => {
+                const active = photoImportType === option.id;
+                return (
+                  <Pressable
+                    key={option.id}
+                    onPress={() => {
+                      setPhotoImportType(option.id);
+                      void Haptics.selectionAsync();
+                    }}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: active }}
+                    style={({ pressed }) => [
+                      styles.importTypePill,
+                      {
+                        backgroundColor: active
+                          ? colors.accentCta
+                          : colors.surface,
+                        borderColor: active ? colors.accentCta : colors.border,
+                        opacity: pressed ? 0.85 : 1,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.importTypePillText,
+                        { color: active ? '#FFFFFF' : colors.text },
+                      ]}
+                    >
+                      {option.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+
+            <View style={styles.importActionsColumn}>
+              {Platform.OS !== 'web' ? (
+                <Pressable
+                  onPress={() => {
+                    void pickRouteSheetPhoto('camera');
+                  }}
+                  style={({ pressed }) => [
+                    styles.importPrimaryBtn,
+                    {
+                      backgroundColor: colors.accentCta,
+                      opacity: pressed ? 0.88 : 1,
+                    },
+                  ]}
+                >
+                  <CameraIcon size={18} color="#FFFFFF" />
+                  <Text style={styles.importPrimaryBtnText}>
+                    Scatta Foto al Foglio
+                  </Text>
+                </Pressable>
+              ) : null}
+
+              <Pressable
+                onPress={() => {
+                  void pickRouteSheetPhoto('gallery');
+                }}
+                style={({ pressed }) => [
+                  styles.importPrimaryBtn,
+                  Platform.OS !== 'web'
+                    ? {
+                        backgroundColor: colors.surface,
+                        borderColor: colors.border,
+                        borderWidth: 1,
+                        opacity: pressed ? 0.85 : 1,
+                      }
+                    : {
+                        backgroundColor: colors.accentCta,
+                        opacity: pressed ? 0.88 : 1,
+                      },
+                ]}
+              >
+                <WallIcon
+                  size={18}
+                  color={Platform.OS !== 'web' ? colors.text : '#FFFFFF'}
+                />
+                <Text
+                  style={[
+                    styles.importPrimaryBtnText,
+                    Platform.OS !== 'web' ? { color: colors.text } : null,
+                  ]}
+                >
+                  Scegli Foto dalla Galleria
+                </Text>
+              </Pressable>
+
+              <Pressable
+                onPress={() => setPhotoImportModalVisible(false)}
+                style={({ pressed }) => [
+                  styles.importCancelBtn,
+                  { opacity: pressed ? 0.7 : 1 },
+                ]}
+              >
+                <Text
+                  style={[styles.importCancelText, { color: colors.mutedText }]}
+                >
+                  Annulla
+                </Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
     </ScrollView>
   );
 }
@@ -1252,6 +1608,25 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontWeight: '700',
   },
+  actionTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    flexWrap: 'wrap',
+  },
+  lockBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  lockBadgeText: {
+    fontSize: 10,
+    fontWeight: '700',
+  },
   actionSubtitle: {
     fontSize: 12,
     lineHeight: 16,
@@ -1259,5 +1634,71 @@ const styles = StyleSheet.create({
   rowDivider: {
     height: StyleSheet.hairlineWidth,
     marginLeft: 64,
+  },
+  importModalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(10, 12, 18, 0.72)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 20,
+  },
+  importModalCard: {
+    width: '100%',
+    maxWidth: 400,
+    borderRadius: 20,
+    borderWidth: 1,
+    padding: 18,
+    gap: 16,
+  },
+  importModalHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  importModalTitle: {
+    fontSize: 17,
+    fontWeight: '800',
+  },
+  importTypeRow: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  importTypePill: {
+    flex: 1,
+    height: 40,
+    borderRadius: 999,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  importTypePillText: {
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  importActionsColumn: {
+    gap: 10,
+  },
+  importPrimaryBtn: {
+    height: 46,
+    borderRadius: 999,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingHorizontal: 16,
+  },
+  importPrimaryBtnText: {
+    color: '#FFFFFF',
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  importCancelBtn: {
+    height: 38,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  importCancelText: {
+    fontSize: 14,
+    fontWeight: '600',
   },
 });
