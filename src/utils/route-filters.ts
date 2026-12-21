@@ -1,5 +1,6 @@
 import type { FontGrade, Route } from '@/types/climbing';
 import { compareFontGrades, FONT_GRADES } from './font-grades';
+import { routeHasSetter, routeMatchesAnySetter } from './setters';
 
 export type RouteSortBy = 'recent' | 'easiest' | 'hardest';
 export type HoldFilterMode = 'all' | 'any';
@@ -52,11 +53,7 @@ export function isRouteCreatedBySetter(
   route: Pick<Route, 'setterName'>,
   myDefaultSetterName?: string | null
 ): boolean {
-  const normalizedSetter = myDefaultSetterName?.trim().toLowerCase() ?? '';
-  if (!normalizedSetter) {
-    return false;
-  }
-  return (route.setterName?.trim().toLowerCase() ?? '') === normalizedSetter;
+  return routeHasSetter(route.setterName, myDefaultSetterName);
 }
 
 export function countActiveRouteFilters(filters: RouteFiltersState): number {
@@ -129,8 +126,7 @@ export function applyRouteFilters<T extends Route>(
     }
 
     if (hasSetterFilter && normalizedSetters) {
-      const routeSetter = route.setterName?.trim().toLowerCase() ?? '';
-      if (!routeSetter || !normalizedSetters.has(routeSetter)) {
+      if (!routeMatchesAnySetter(route.setterName, normalizedSetters)) {
         return false;
       }
     }

@@ -12,6 +12,7 @@ import {
 import type {
   CloudMember,
   CloudRole,
+  CloudSetter,
   CloudSettings,
   FontGrade,
   FootRule,
@@ -40,6 +41,7 @@ import {
   serializeWallBackup,
 } from '@/utils/backup';
 import { filterRoutesByGradeAndQuery } from '@/utils/font-grades';
+import { parseSetterNames } from '@/utils/setters';
 import { getDatabase, withDbTransaction } from './database';
 
 interface WallRow {
@@ -102,6 +104,13 @@ interface CloudMemberRow {
   display_name: string;
   role: Exclude<CloudRole, 'viewer'>;
   last_seen_at: string;
+}
+
+interface CloudSetterRow {
+  id: string;
+  name: string;
+  created_at: string;
+  updated_at: string;
 }
 
 function createId(): string {
@@ -203,6 +212,15 @@ function mapCloudMemberRow(row: CloudMemberRow): CloudMember {
     displayName: row.display_name,
     role: row.role === 'admin' ? 'admin' : 'friend',
     lastSeenAt: row.last_seen_at,
+  };
+}
+
+function mapCloudSetterRow(row: CloudSetterRow): CloudSetter {
+  return {
+    id: row.id,
+    name: row.name,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
   };
 }
 
@@ -439,13 +457,26 @@ export async function deleteHold(id: string): Promise<void> {
 
 export async function listSetters(type?: RouteType): Promise<string[]> {
   const db = await getDatabase();
-  const whereSql = type ? 'WHERE type = ? AND setter_name IS NOT NULL AND TRIM(setter_name) != ""' : 'WHERE setter_name IS NOT NULL AND TRIM(setter_name) != ""';
+  const whereSql = type
+    ? 'WHERE type = ? AND setter_name IS NOT NULL AND TRIM(setter_name) != ""'
+    : 'WHERE setter_name IS NOT NULL AND TRIM(setter_name) != ""';
   const params = type ? [type] : [];
   const rows = await db.getAllAsync<{ setter_name: string }>(
-    `SELECT DISTINCT TRIM(setter_name) AS setter_name FROM routes ${whereSql} ORDER BY LOWER(TRIM(setter_name)) ASC`,
+    `SELECT setter_name FROM routes ${whereSql}`,
     params
   );
-  return rows.map((row) => row.setter_name);
+  const seen = new Map<string, string>();
+  for (const row of rows) {
+    for (const name of parseSetterNames(row.setter_name)) {
+      const key = name.toLowerCase();
+      if (!seen.has(key)) {
+        seen.set(key, name);
+      }
+    }
+  }
+  return Array.from(seen.values()).sort((a, b) =>
+    a.toLowerCase().localeCompare(b.toLowerCase())
+  );
 }
 
 export async function listRoutes(
@@ -470,8 +501,7 @@ export async function listRoutes(
   }
 
   if (setterFilter && setterFilter.trim().length > 0) {
-    clauses.push('LOWER(TRIM(setter_name)) = LOWER(TRIM(?))');
-    params.push(setterFilter);
+    clauses.push('setter_name IS NOT NULL AND TRIM(setter_name) != ""');
   }
 
   const whereSql = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
@@ -578,6 +608,86 @@ export async function upsertLocalCloudMember(
        last_seen_at = excluded.last_seen_at`,
     [deviceId, displayName, member.role, member.lastSeenAt]
   );
+}
+
+export async function listCloudSetters(): Promise<CloudSetter[]> {
+  const db = await getDatabase();
+  const rows = await db.getAllAsync<CloudSetterRow>(
+    'SELECT id, name, created_at, updated_at FROM cloud_setters ORDER BY LOWER(TRIM(name)) ASC'
+  );
+  return rows.map(mapCloudSetterRow);
+}
+
+export async function getCloudSetter(id: string): Promise<CloudSetter | null> {
+  const db = await getDatabase();
+  const row = await db.getFirstAsync<CloudSetterRow>(
+    'SELECT id, name, created_at, updated_at FROM cloud_setters WHERE id = ?',
+    [id]
+  );
+  return row ? mapCloudSetterRow(row) : null;
+}
+
+export async function saveCloudSetter(input: {
+  id?: string;
+  name: string;
+  createdAt?: string;
+}): Promise<CloudSetter> {
+  const trimmedName = input.name.trim();
+  if (!trimmedName) {
+    throw new Error('Il nome del tracciatore non può essere vuoto.');
+  }
+  if (trimmedName.includes(',')) {
+    throw new Error('Il nome del tracciatore non può contenere virgole.');
+  }
+
+  const nowIso = new Date().toISOString();
+
+  return withDbTransaction(async (db) => {
+    const existingByName = await db.getFirstAsync<CloudSetterRow>(
+      'SELECT id, name, created_at, updated_at FROM cloud_setters WHERE LOWER(TRIM(name)) = LOWER(?) LIMIT 1',
+      [trimmedName]
+    );
+    if (existingByName && (!input.id || existingByName.id === input.id.trim())) {
+      await db.runAsync(
+        'UPDATE cloud_setters SET name = ?, updated_at = ? WHERE id = ?',
+        [trimmedName, nowIso, existingByName.id]
+      );
+      return {
+        id: existingByName.id,
+        name: trimmedName,
+        createdAt: existingByName.created_at,
+        updatedAt: nowIso,
+      };
+    }
+
+    const setterId = input.id?.trim() || createId();
+    const existing = await db.getFirstAsync<{ created_at: string }>(
+      'SELECT created_at FROM cloud_setters WHERE id = ?',
+      [setterId]
+    );
+    const createdAt = input.createdAt ?? existing?.created_at ?? nowIso;
+
+    await db.runAsync(
+      `INSERT INTO cloud_setters (id, name, created_at, updated_at)
+       VALUES (?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET
+         name = excluded.name,
+         updated_at = excluded.updated_at`,
+      [setterId, trimmedName, createdAt, nowIso]
+    );
+
+    return {
+      id: setterId,
+      name: trimmedName,
+      createdAt,
+      updatedAt: nowIso,
+    };
+  });
+}
+
+export async function deleteCloudSetter(id: string): Promise<void> {
+  const db = await getDatabase();
+  await db.runAsync('DELETE FROM cloud_setters WHERE id = ?', [id]);
 }
 
 export async function getRouteWithSteps(id: string): Promise<RouteWithSteps | null> {
@@ -1317,6 +1427,10 @@ export interface CloudPullBatch {
     deletedAt: string | null;
   }>;
   members?: CloudMember[];
+  setters?: Array<{
+    setter: CloudSetter;
+    deletedAt: string | null;
+  }>;
 }
 
 export async function applyCloudPullBatch(
@@ -1359,6 +1473,11 @@ export async function applyCloudPullBatch(
       const pendingListIds = new Set(
         pendingRows
           .filter((r) => r.entity_type === 'list')
+          .map((r) => r.entity_id)
+      );
+      const pendingSetterIds = new Set(
+        pendingRows
+          .filter((r) => r.entity_type === 'setter')
           .map((r) => r.entity_id)
       );
       const hasPendingHolds = pendingRows.some((r) => r.entity_type === 'holds');
@@ -1547,6 +1666,32 @@ export async function applyCloudPullBatch(
                role = excluded.role,
                last_seen_at = excluded.last_seen_at`,
             [deviceId, displayName, member.role, member.lastSeenAt]
+          );
+        }
+      }
+
+      // 6. Apply cloud setters (skip items with pending local sync queue edits)
+      if (batch.setters) {
+        for (const entry of batch.setters) {
+          const setterId = entry.setter.id;
+          if (pendingSetterIds.has(setterId)) {
+            continue;
+          }
+          if (entry.deletedAt) {
+            await db.runAsync('DELETE FROM cloud_setters WHERE id = ?', [
+              setterId,
+            ]);
+            continue;
+          }
+          const cleanName = entry.setter.name.trim();
+          if (!cleanName) continue;
+          await db.runAsync(
+            `INSERT INTO cloud_setters (id, name, created_at, updated_at)
+             VALUES (?, ?, ?, ?)
+             ON CONFLICT(id) DO UPDATE SET
+               name = excluded.name,
+               updated_at = excluded.updated_at`,
+            [setterId, cleanName, entry.setter.createdAt, entry.setter.updatedAt]
           );
         }
       }

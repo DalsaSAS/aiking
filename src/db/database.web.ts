@@ -1,6 +1,7 @@
 import { WALL_LEFT_ID, WALL_PRIMARY_ID, WALL_SECONDARY_ID } from '@/constants';
 import type {
   CloudMember,
+  CloudSetter,
   CloudSettings,
   Hold,
   RouteList,
@@ -17,6 +18,7 @@ export interface WebStoreState {
   routes: RouteWithSteps[];
   routeLists: RouteList[];
   cloudMembers: CloudMember[];
+  cloudSetters: CloudSetter[];
   cloudSettings: CloudSettings;
   syncQueue: SyncQueueItem[];
   seededLeftWallV1?: boolean;
@@ -106,6 +108,7 @@ function buildSeedState(): WebStoreState {
     routes,
     routeLists: [],
     cloudMembers: [],
+    cloudSetters: [],
     cloudSettings: {
       deviceId: createId(),
       pin: '',
@@ -230,6 +233,10 @@ export async function getWebState(): Promise<WebStoreState> {
         }
         if (!Array.isArray(existing.cloudMembers)) {
           existing.cloudMembers = [];
+          migrated = true;
+        }
+        if (!Array.isArray(existing.cloudSetters)) {
+          existing.cloudSetters = [];
           migrated = true;
         }
         if (

@@ -96,6 +96,13 @@ CREATE TABLE IF NOT EXISTS cloud_members (
   last_seen_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS cloud_setters (
+  id TEXT PRIMARY KEY NOT NULL,
+  name TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_holds_wall_id ON holds(wall_id);
 CREATE INDEX IF NOT EXISTS idx_routes_type ON routes(type);
 CREATE INDEX IF NOT EXISTS idx_routes_grade_font ON routes(grade_font);
@@ -104,6 +111,7 @@ CREATE INDEX IF NOT EXISTS idx_route_steps_hold_id ON route_steps(hold_id);
 CREATE INDEX IF NOT EXISTS idx_sync_queue_created_at ON sync_queue(created_at);
 CREATE INDEX IF NOT EXISTS idx_route_lists_updated_at ON route_lists(updated_at);
 CREATE INDEX IF NOT EXISTS idx_cloud_members_last_seen_at ON cloud_members(last_seen_at);
+CREATE INDEX IF NOT EXISTS idx_cloud_setters_name ON cloud_setters(name);
 `;
 
 async function writeSeedPhoto(

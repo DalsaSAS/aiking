@@ -9,6 +9,7 @@ import {
 import { normalizeRouteListIds } from '@/cloud/permissions';
 import type {
   CloudMember,
+  CloudSetter,
   CloudSettings,
   FontGrade,
   Hold,
@@ -31,6 +32,7 @@ import {
   serializeWallBackup,
 } from '@/utils/backup';
 import { filterRoutesByGradeAndQuery } from '@/utils/font-grades';
+import { parseSetterNames } from '@/utils/setters';
 import {
   base64ToDataUri,
   getWebState,
@@ -109,6 +111,10 @@ export interface CloudPullBatch {
     deletedAt: string | null;
   }>;
   members?: CloudMember[];
+  setters?: Array<{
+    setter: CloudSetter;
+    deletedAt: string | null;
+  }>;
 }
 
 export async function getWall(): Promise<Wall | null> {
@@ -241,11 +247,11 @@ export async function listSetters(type?: RouteType): Promise<string[]> {
   const seen = new Map<string, string>();
   for (const r of state.routes) {
     if (type && r.type !== type) continue;
-    const trimmed = r.setterName?.trim();
-    if (!trimmed) continue;
-    const key = trimmed.toLowerCase();
-    if (!seen.has(key)) {
-      seen.set(key, trimmed);
+    for (const name of parseSetterNames(r.setterName)) {
+      const key = name.toLowerCase();
+      if (!seen.has(key)) {
+        seen.set(key, name);
+      }
     }
   }
   return Array.from(seen.values()).sort((a, b) =>
@@ -346,6 +352,73 @@ export async function upsertLocalCloudMember(
     ? state.cloudMembers.map((m) => (m.deviceId === deviceId ? normalized : m))
     : [normalized, ...state.cloudMembers];
   await persistWebState({ ...state, cloudMembers: nextMembers });
+}
+
+export async function listCloudSetters(): Promise<CloudSetter[]> {
+  const state = await getWebState();
+  return [...state.cloudSetters].sort((a, b) =>
+    a.name.toLowerCase().localeCompare(b.name.toLowerCase())
+  );
+}
+
+export async function getCloudSetter(id: string): Promise<CloudSetter | null> {
+  const state = await getWebState();
+  return state.cloudSetters.find((s) => s.id === id) ?? null;
+}
+
+export async function saveCloudSetter(input: {
+  id?: string;
+  name: string;
+  createdAt?: string;
+}): Promise<CloudSetter> {
+  const trimmedName = input.name.trim();
+  if (!trimmedName) {
+    throw new Error('Il nome del tracciatore non può essere vuoto.');
+  }
+  if (trimmedName.includes(',')) {
+    throw new Error('Il nome del tracciatore non può contenere virgole.');
+  }
+
+  const state = await getWebState();
+  const nowIso = new Date().toISOString();
+  const lower = trimmedName.toLowerCase();
+  const existingByName = state.cloudSetters.find(
+    (s) => s.name.trim().toLowerCase() === lower
+  );
+
+  if (existingByName && (!input.id || existingByName.id === input.id.trim())) {
+    const updated: CloudSetter = {
+      ...existingByName,
+      name: trimmedName,
+      updatedAt: nowIso,
+    };
+    const nextSetters = state.cloudSetters.map((s) =>
+      s.id === existingByName.id ? updated : s
+    );
+    await persistWebState({ ...state, cloudSetters: nextSetters });
+    return updated;
+  }
+
+  const setterId = input.id?.trim() || createId();
+  const existing = state.cloudSetters.find((s) => s.id === setterId);
+  const saved: CloudSetter = {
+    id: setterId,
+    name: trimmedName,
+    createdAt: input.createdAt ?? existing?.createdAt ?? nowIso,
+    updatedAt: nowIso,
+  };
+
+  const nextSetters = existing
+    ? state.cloudSetters.map((s) => (s.id === setterId ? saved : s))
+    : [...state.cloudSetters, saved];
+  await persistWebState({ ...state, cloudSetters: nextSetters });
+  return saved;
+}
+
+export async function deleteCloudSetter(id: string): Promise<void> {
+  const state = await getWebState();
+  const nextSetters = state.cloudSetters.filter((s) => s.id !== id);
+  await persistWebState({ ...state, cloudSetters: nextSetters });
 }
 
 export async function getRouteWithSteps(
@@ -696,6 +769,11 @@ export async function applyCloudPullBatch(
       .filter((q) => q.entityType === 'list')
       .map((q) => q.entityId)
   );
+  const pendingSetterIds = new Set(
+    state.syncQueue
+      .filter((q) => q.entityType === 'setter')
+      .map((q) => q.entityId)
+  );
   const hasPendingHolds = state.syncQueue.some((q) => q.entityType === 'holds');
 
   // 1. Walls
@@ -807,6 +885,27 @@ export async function applyCloudPullBatch(
     );
   }
 
+  // 6. Cloud setters
+  const setterMap = new Map(state.cloudSetters.map((s) => [s.id, s]));
+  if (batch.setters) {
+    for (const entry of batch.setters) {
+      const id = entry.setter.id;
+      if (pendingSetterIds.has(id)) {
+        continue;
+      }
+      if (entry.deletedAt) {
+        setterMap.delete(id);
+        continue;
+      }
+      const cleanName = entry.setter.name.trim();
+      if (!cleanName) continue;
+      setterMap.set(id, {
+        ...entry.setter,
+        name: cleanName,
+      });
+    }
+  }
+
   await persistWebState({
     ...state,
     walls: Array.from(wallMap.values()).sort((a, b) => a.id - b.id),
@@ -818,6 +917,9 @@ export async function applyCloudPullBatch(
       b.updatedAt.localeCompare(a.updatedAt)
     ),
     cloudMembers: nextMembers,
+    cloudSetters: Array.from(setterMap.values()).sort((a, b) =>
+      a.name.toLowerCase().localeCompare(b.name.toLowerCase())
+    ),
   });
 
   return { appliedRoutes, removedRoutes, appliedHolds };

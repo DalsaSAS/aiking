@@ -354,6 +354,36 @@ describe('route-filters', () => {
       );
       expect(result).toEqual([]);
     });
+
+    it('matches multi-setter routes in both setters filter and onlyCreatedByMe', () => {
+      const multiRoutes: Route[] = [
+        {
+          ...SAMPLE_ROUTES[0],
+          id: 'multi-1',
+          setterName: 'Lorenzo, Marco',
+        },
+        {
+          ...SAMPLE_ROUTES[1],
+          id: 'single-1',
+          setterName: 'Anna',
+        },
+      ];
+
+      expect(
+        applyRouteFilters(
+          multiRoutes,
+          createFilters({ setters: ['Marco'] })
+        ).map((r) => r.id)
+      ).toEqual(['multi-1']);
+
+      expect(
+        applyRouteFilters(
+          multiRoutes,
+          createFilters({ onlyCreatedByMe: true }),
+          { myDefaultSetterName: 'marco' }
+        ).map((r) => r.id)
+      ).toEqual(['multi-1']);
+    });
   });
 
   describe('searchQuery filtering', () => {

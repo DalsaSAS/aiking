@@ -1,5 +1,6 @@
 import type {
   CloudRole,
+  CloudSetter,
   FontGrade,
   FootRule,
   Hold,
@@ -68,6 +69,14 @@ export interface CloudMemberRow {
   display_name: string;
   role: Exclude<CloudRole, 'viewer'>;
   last_seen_at: string;
+}
+
+export interface CloudSetterRow {
+  id: string;
+  name: string;
+  created_at: string;
+  updated_at: string;
+  deleted_at: string | null;
 }
 
 const DEFAULT_TIMEOUT_MS = 15000;
@@ -372,4 +381,47 @@ export async function pushCloudMemberRegister(
       p_display_name: displayName,
     }),
   });
+}
+
+export async function fetchCloudSetters(
+  since?: string | null
+): Promise<CloudSetterRow[]> {
+  const filter = since
+    ? `&updated_at=gt.${encodeURIComponent(since)}`
+    : '';
+  return fetchJson<CloudSetterRow[]>(
+    `/rest/v1/cloud_setters?select=id,name,created_at,updated_at,deleted_at&order=name.asc${filter}`
+  );
+}
+
+export async function pushCloudSetterUpsert(
+  pin: string,
+  setter: CloudSetter
+): Promise<{ id: string; updatedAt: string }> {
+  return fetchJson<{ id: string; updatedAt: string }>(
+    '/rest/v1/rpc/upsert_cloud_setter',
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        p_pin: pin,
+        p_setter: setter,
+      }),
+    }
+  );
+}
+
+export async function pushCloudSetterDelete(
+  pin: string,
+  setterId: string
+): Promise<{ id: string; deletedAt: string }> {
+  return fetchJson<{ id: string; deletedAt: string }>(
+    '/rest/v1/rpc/delete_cloud_setter',
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        p_pin: pin,
+        p_setter_id: setterId,
+      }),
+    }
+  );
 }

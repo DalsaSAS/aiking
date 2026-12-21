@@ -92,10 +92,14 @@ export interface CloudSettings {
   lastSyncedAt: string | null;
 }
 
-export type SyncEntityType = 'route' | 'wall' | 'holds' | 'list';
+export type SyncEntityType = 'route' | 'wall' | 'holds' | 'list' | 'setter';
 export type SyncActionType = 'upsert' | 'delete' | 'replace';
 
-export type SyncQueueOperation = 'list_upsert' | 'list_delete';
+export type SyncQueueOperation =
+  | 'list_upsert'
+  | 'list_delete'
+  | 'setter_upsert'
+  | 'setter_delete';
 
 export interface RouteList {
   id: string;
@@ -110,6 +114,13 @@ export interface CloudMember {
   displayName: string;
   role: Exclude<CloudRole, 'viewer'>;
   lastSeenAt: string;
+}
+
+export interface CloudSetter {
+  id: string;
+  name: string;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface SyncQueueItem {

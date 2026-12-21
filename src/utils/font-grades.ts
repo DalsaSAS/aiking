@@ -1,4 +1,5 @@
 import type { FontGrade, Route } from '@/types/climbing';
+import { routeHasSetter } from './setters';
 
 export const FONT_GRADES: readonly FontGrade[] = [
   '4',
@@ -101,11 +102,8 @@ export function filterRoutesByGradeAndQuery<
       return false;
     }
 
-    if (normalizedSetter) {
-      const routeSetter = route.setterName?.trim().toLowerCase() ?? '';
-      if (routeSetter !== normalizedSetter) {
-        return false;
-      }
+    if (normalizedSetter && !routeHasSetter(route.setterName, normalizedSetter)) {
+      return false;
     }
 
     if (!normalizedQuery) {

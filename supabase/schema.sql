@@ -84,11 +84,20 @@ CREATE TABLE IF NOT EXISTS public.cloud_members (
   last_seen_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+CREATE TABLE IF NOT EXISTS public.cloud_setters (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  deleted_at TIMESTAMPTZ
+);
+
 CREATE INDEX IF NOT EXISTS idx_cloud_holds_updated_at ON public.cloud_holds (updated_at);
 CREATE INDEX IF NOT EXISTS idx_cloud_routes_updated_at ON public.cloud_routes (updated_at);
 CREATE INDEX IF NOT EXISTS idx_cloud_routes_type ON public.cloud_routes (type);
 CREATE INDEX IF NOT EXISTS idx_cloud_lists_updated_at ON public.cloud_lists (updated_at);
 CREATE INDEX IF NOT EXISTS idx_cloud_members_last_seen_at ON public.cloud_members (last_seen_at DESC);
+CREATE INDEX IF NOT EXISTS idx_cloud_setters_updated_at ON public.cloud_setters (updated_at);
 
 -- Row Level Security: solo SELECT pubblico, nessuna scrittura diretta da anon/authenticated
 ALTER TABLE public.cloud_walls ENABLE ROW LEVEL SECURITY;
@@ -97,10 +106,11 @@ ALTER TABLE public.cloud_holds ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.cloud_routes ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.cloud_lists ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.cloud_members ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.cloud_setters ENABLE ROW LEVEL SECURITY;
 
 GRANT USAGE ON SCHEMA public TO anon, authenticated;
-GRANT SELECT ON public.cloud_walls, public.cloud_wall_images, public.cloud_holds, public.cloud_routes, public.cloud_lists, public.cloud_members TO anon, authenticated;
-REVOKE INSERT, UPDATE, DELETE ON public.cloud_walls, public.cloud_wall_images, public.cloud_holds, public.cloud_routes, public.cloud_lists, public.cloud_members FROM anon, authenticated;
+GRANT SELECT ON public.cloud_walls, public.cloud_wall_images, public.cloud_holds, public.cloud_routes, public.cloud_lists, public.cloud_members, public.cloud_setters TO anon, authenticated;
+REVOKE INSERT, UPDATE, DELETE ON public.cloud_walls, public.cloud_wall_images, public.cloud_holds, public.cloud_routes, public.cloud_lists, public.cloud_members, public.cloud_setters FROM anon, authenticated;
 
 DROP POLICY IF EXISTS "Public read cloud_walls" ON public.cloud_walls;
 CREATE POLICY "Public read cloud_walls" ON public.cloud_walls
@@ -124,6 +134,10 @@ CREATE POLICY "Public read cloud_lists" ON public.cloud_lists
 
 DROP POLICY IF EXISTS "Public read cloud_members" ON public.cloud_members;
 CREATE POLICY "Public read cloud_members" ON public.cloud_members
+  FOR SELECT TO anon, authenticated USING (true);
+
+DROP POLICY IF EXISTS "Public read cloud_setters" ON public.cloud_setters;
+CREATE POLICY "Public read cloud_setters" ON public.cloud_setters
   FOR SELECT TO anon, authenticated USING (true);
 
 -- 3. Helper interno validazione PIN (SECURITY DEFINER, non esposto direttamente)
@@ -591,10 +605,103 @@ BEGIN
 END;
 $$;
 
+-- 13. RPC Solo Admin: aggiunge o aggiorna un tracciatore condiviso (non loggato)
+CREATE OR REPLACE FUNCTION public.upsert_cloud_setter(
+  p_pin TEXT,
+  p_setter JSONB
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_role TEXT;
+  v_id TEXT;
+  v_name TEXT;
+  v_now TIMESTAMPTZ := now();
+BEGIN
+  v_role := public._resolve_pin_role(p_pin);
+  IF v_role <> 'admin' THEN
+    RAISE EXCEPTION 'Solo l''Admin può gestire i tracciatori.' USING ERRCODE = '42501';
+  END IF;
+
+  v_id := NULLIF(TRIM(COALESCE(p_setter->>'id', '')), '');
+  IF v_id IS NULL THEN
+    RAISE EXCEPTION 'ID tracciatore mancante.';
+  END IF;
+
+  v_name := NULLIF(TRIM(COALESCE(p_setter->>'name', '')), '');
+  IF v_name IS NULL THEN
+    RAISE EXCEPTION 'Nome tracciatore mancante.';
+  END IF;
+
+  IF POSITION(',' IN v_name) > 0 THEN
+    RAISE EXCEPTION 'Il nome del tracciatore non può contenere virgole.';
+  END IF;
+
+  INSERT INTO public.cloud_setters (
+    id,
+    name,
+    created_at,
+    updated_at,
+    deleted_at
+  )
+  VALUES (
+    v_id,
+    v_name,
+    COALESCE((p_setter->>'createdAt')::timestamptz, v_now),
+    v_now,
+    NULL
+  )
+  ON CONFLICT (id) DO UPDATE SET
+    name = EXCLUDED.name,
+    updated_at = v_now,
+    deleted_at = NULL;
+
+  RETURN jsonb_build_object(
+    'id', v_id,
+    'updatedAt', v_now
+  );
+END;
+$$;
+
+-- 14. RPC Solo Admin: rimuove (soft-delete) un tracciatore condiviso
+CREATE OR REPLACE FUNCTION public.delete_cloud_setter(
+  p_pin TEXT,
+  p_setter_id TEXT
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_role TEXT;
+  v_now TIMESTAMPTZ := now();
+BEGIN
+  v_role := public._resolve_pin_role(p_pin);
+  IF v_role <> 'admin' THEN
+    RAISE EXCEPTION 'Solo l''Admin può eliminare i tracciatori.' USING ERRCODE = '42501';
+  END IF;
+
+  UPDATE public.cloud_setters
+  SET deleted_at = v_now, updated_at = v_now
+  WHERE id = p_setter_id;
+
+  RETURN jsonb_build_object(
+    'id', p_setter_id,
+    'deletedAt', v_now
+  );
+END;
+$$;
+
 -- Permessi di esecuzione RPC per anon e authenticated
 REVOKE ALL ON FUNCTION public.upsert_cloud_list(TEXT, JSONB) FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.delete_cloud_list(TEXT, TEXT) FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.register_cloud_member(TEXT, TEXT, TEXT) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.upsert_cloud_setter(TEXT, JSONB) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.delete_cloud_setter(TEXT, TEXT) FROM PUBLIC;
 
 GRANT EXECUTE ON FUNCTION public.verify_pin(TEXT) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.upsert_cloud_route(TEXT, TEXT, JSONB) TO anon, authenticated;
@@ -605,3 +712,5 @@ GRANT EXECUTE ON FUNCTION public.replace_cloud_holds(TEXT, JSONB) TO anon, authe
 GRANT EXECUTE ON FUNCTION public.upsert_cloud_list(TEXT, JSONB) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.delete_cloud_list(TEXT, TEXT) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.register_cloud_member(TEXT, TEXT, TEXT) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.upsert_cloud_setter(TEXT, JSONB) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.delete_cloud_setter(TEXT, TEXT) TO anon, authenticated;

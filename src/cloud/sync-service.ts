@@ -2,12 +2,14 @@ import { WALL_LEFT_ID, WALL_SECONDARY_ID } from '@/constants';
 import {
   applyCloudPullBatch,
   enqueueSyncItem,
+  getCloudSetter,
   getCloudSettings,
   getRouteList,
   getRouteWithSteps,
   getSyncQueueCount,
   getWalls,
   listAllRoutesWithSteps,
+  listCloudSetters,
   listHolds,
   listRouteLists,
   listSyncQueue,
@@ -20,6 +22,7 @@ import {
 import type {
   CloudMember,
   CloudRole,
+  CloudSetter,
   RouteList,
   RouteWithSteps,
 } from '@/types/climbing';
@@ -34,6 +37,7 @@ import {
   fetchCloudLists,
   fetchCloudMembers,
   fetchCloudRoutes,
+  fetchCloudSetters,
   fetchCloudWallImage,
   fetchCloudWalls,
   pushCloudHoldsReplace,
@@ -43,11 +47,14 @@ import {
   pushCloudRouteDelete,
   pushCloudRouteUpsert,
   pushCloudSecondaryWallDelete,
+  pushCloudSetterDelete,
+  pushCloudSetterUpsert,
   pushCloudWallUpsert,
   verifyCloudPin,
   type CloudListRow,
   type CloudMemberRow,
   type CloudRouteRow,
+  type CloudSetterRow,
 } from './supabase-client';
 
 export interface SyncResult {
@@ -104,6 +111,15 @@ function mapCloudMemberRowToCloudMember(row: CloudMemberRow): CloudMember {
     displayName: row.display_name,
     role: row.role === 'admin' ? 'admin' : 'friend',
     lastSeenAt: row.last_seen_at,
+  };
+}
+
+function mapCloudSetterRowToCloudSetter(row: CloudSetterRow): CloudSetter {
+  return {
+    id: row.id,
+    name: row.name,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
   };
 }
 
@@ -271,6 +287,21 @@ async function flushPendingSyncQueue(): Promise<{
           await removeSyncQueueItem(item.id);
           pushed += 1;
         }
+      } else if (item.entityType === 'setter') {
+        if (item.action === 'delete') {
+          await pushCloudSetterDelete(settings.pin, item.entityId);
+          await removeSyncQueueItem(item.id);
+          pushed += 1;
+        } else if (item.action === 'upsert') {
+          const fresh = await getCloudSetter(item.entityId);
+          if (!fresh) {
+            await removeSyncQueueItem(item.id);
+            continue;
+          }
+          await pushCloudSetterUpsert(settings.pin, fresh);
+          await removeSyncQueueItem(item.id);
+          pushed += 1;
+        }
       }
     } catch (error) {
       const message =
@@ -315,14 +346,21 @@ async function performSync(forceFullPull = false): Promise<SyncResult> {
       await registerCurrentMemberInCloud();
     }
 
-    const [cloudWalls, cloudHolds, cloudRoutes, cloudLists, cloudMembers] =
-      await Promise.all([
-        fetchCloudWalls(since),
-        fetchCloudHolds(since),
-        fetchCloudRoutes(since),
-        fetchCloudLists(since).catch(() => null),
-        fetchCloudMembers().catch(() => null),
-      ]);
+    const [
+      cloudWalls,
+      cloudHolds,
+      cloudRoutes,
+      cloudLists,
+      cloudMembers,
+      cloudSetters,
+    ] = await Promise.all([
+      fetchCloudWalls(since),
+      fetchCloudHolds(since),
+      fetchCloudRoutes(since),
+      fetchCloudLists(since).catch(() => null),
+      fetchCloudMembers().catch(() => null),
+      fetchCloudSetters(since).catch(() => null),
+    ]);
 
     const {
       primary: localPrimary,
@@ -396,6 +434,14 @@ async function performSync(forceFullPull = false): Promise<SyncResult> {
             members: cloudMembers.map(mapCloudMemberRowToCloudMember),
           }
         : {}),
+      ...(cloudSetters !== null
+        ? {
+            setters: cloudSetters.map((s) => ({
+              setter: mapCloudSetterRowToCloudSetter(s),
+              deletedAt: s.deleted_at,
+            })),
+          }
+        : {}),
     };
 
     const applied = await applyCloudPullBatch(batch);
@@ -406,6 +452,7 @@ async function performSync(forceFullPull = false): Promise<SyncResult> {
         ...cloudHolds.map((h) => h.updated_at),
         ...cloudRoutes.map((r) => r.updated_at),
         ...(cloudLists ? cloudLists.map((l) => l.updated_at) : []),
+        ...(cloudSetters ? cloudSetters.map((s) => s.updated_at) : []),
       ],
       settings.lastSyncedAt ?? new Date().toISOString()
     );
@@ -573,6 +620,34 @@ export async function queueAndPushListDelete(listId: string): Promise<void> {
   await syncWithCloud(false);
 }
 
+export async function queueAndPushSetterUpsert(
+  setterId: string
+): Promise<void> {
+  if (!isCloudConfigured()) {
+    return;
+  }
+  await enqueueSyncItem({
+    entityType: 'setter',
+    entityId: setterId,
+    action: 'upsert',
+  });
+  await syncWithCloud(false);
+}
+
+export async function queueAndPushSetterDelete(
+  setterId: string
+): Promise<void> {
+  if (!isCloudConfigured()) {
+    return;
+  }
+  await enqueueSyncItem({
+    entityType: 'setter',
+    entityId: setterId,
+    action: 'delete',
+  });
+  await syncWithCloud(false);
+}
+
 export async function publishAllLocalDataToCloud(): Promise<{
   wallsPublished: number;
   holdsPublished: number;
@@ -590,12 +665,13 @@ export async function publishAllLocalDataToCloud(): Promise<{
     throw new Error('Serve il PIN Admin per pubblicare muro, prese e giri locali.');
   }
 
-  const [{ primary, secondary, left }, holds, routes, lists] =
+  const [{ primary, secondary, left }, holds, routes, lists, setters] =
     await Promise.all([
       getWalls(),
       listHolds(),
       listAllRoutesWithSteps(),
       listRouteLists(),
+      listCloudSetters(),
     ]);
 
   let wallsPublished = 0;
@@ -630,6 +706,15 @@ export async function publishAllLocalDataToCloud(): Promise<{
       listsPublished += 1;
     } catch {
       // Graceful fallback if cloud_lists SQL migration is not applied yet
+      break;
+    }
+  }
+
+  for (const s of setters) {
+    try {
+      await pushCloudSetterUpsert(settings.pin, s);
+    } catch {
+      // Graceful fallback if cloud_setters SQL migration is not applied yet
       break;
     }
   }

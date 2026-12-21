@@ -16,7 +16,13 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { queueAndPushRouteUpsert } from '@/cloud/sync-service';
+import { isCloudConfigured } from '@/cloud/config';
+import { canManageLists } from '@/cloud/permissions';
+import {
+  queueAndPushRouteUpsert,
+  queueAndPushSetterDelete,
+  queueAndPushSetterUpsert,
+} from '@/cloud/sync-service';
 import { StepRuleForm } from '@/components/step-rule-editor-modal';
 import { WallCanvas, type CanvasTool } from '@/components/wall-canvas';
 import {
@@ -29,15 +35,27 @@ import {
   getDefaultFootRule,
 } from '@/constants';
 import {
+  deleteCloudSetter,
   getCloudSettings,
   getRouteWithSteps,
   getWalls,
+  listCloudMembers,
+  listCloudSetters,
   listHolds,
+  saveCloudSetter,
   saveRouteWithSteps,
 } from '@/db/repository';
-import { ChevronLeftIcon } from '@/screens/shared/icons';
+import {
+  CheckIcon,
+  ChevronLeftIcon,
+  PlusIcon,
+  TrashIcon,
+} from '@/screens/shared/icons';
 import { HOLD_ROLE_COLORS } from '@/theme';
 import type {
+  CloudMember,
+  CloudSetter,
+  CloudSettings,
   FontGrade,
   FootRule,
   Hold,
@@ -51,6 +69,19 @@ import type {
 } from '@/types/climbing';
 import { FONT_GRADES, getGradeRangeColor } from '@/utils/font-grades';
 import { consumePendingImportedRouteDraft } from '@/utils/pending-route-draft';
+import {
+  formatSetterNames,
+  normalizeSetterKey,
+  parseSetterNames,
+} from '@/utils/setters';
+
+interface SetterOption {
+  key: string;
+  name: string;
+  source: 'member' | 'guest' | 'legacy';
+  role?: 'admin' | 'friend';
+  setterId?: string;
+}
 
 interface StepDraft {
   isNew: boolean;
@@ -123,7 +154,14 @@ export function RouteEditorScreen() {
     getDefaultFootRule(initialType)
   );
   const [footRuleTouched, setFootRuleTouched] = useState(Boolean(routeIdParam));
-  const [setterName, setSetterName] = useState('');
+  const [selectedSetters, setSelectedSetters] = useState<string[]>([]);
+  const [cloudSettings, setCloudSettings] = useState<CloudSettings | null>(null);
+  const [cloudMembers, setCloudMembers] = useState<CloudMember[]>([]);
+  const [cloudSetters, setCloudSetters] = useState<CloudSetter[]>([]);
+  const [setterModalVisible, setSetterModalVisible] = useState(false);
+  const [addSetterVisible, setAddSetterVisible] = useState(false);
+  const [newSetterName, setNewSetterName] = useState('');
+  const [setterActionBusy, setSetterActionBusy] = useState(false);
   const [notes, setNotes] = useState('');
   const [steps, setSteps] = useState<RouteStep[]>([]);
 
@@ -145,13 +183,21 @@ export function RouteEditorScreen() {
     let active = true;
     void (async () => {
       try {
-        const [{ primary, secondary, left }, wallHolds, existingRoute, cloudSettings] =
-          await Promise.all([
-            getWalls(),
-            listHolds(),
-            routeIdParam ? getRouteWithSteps(routeIdParam) : Promise.resolve(null),
-            getCloudSettings(),
-          ]);
+        const [
+          { primary, secondary, left },
+          wallHolds,
+          existingRoute,
+          loadedCloudSettings,
+          loadedMembers,
+          loadedSetters,
+        ] = await Promise.all([
+          getWalls(),
+          listHolds(),
+          routeIdParam ? getRouteWithSteps(routeIdParam) : Promise.resolve(null),
+          getCloudSettings(),
+          listCloudMembers(),
+          listCloudSetters(),
+        ]);
 
         if (!active) {
           return;
@@ -161,7 +207,10 @@ export function RouteEditorScreen() {
         setLeftWall(left);
         setSecondaryWall(secondary);
         setHolds(wallHolds);
-        setLocalDeviceId(cloudSettings.deviceId);
+        setCloudSettings(loadedCloudSettings);
+        setCloudMembers(loadedMembers);
+        setCloudSetters(loadedSetters);
+        setLocalDeviceId(loadedCloudSettings.deviceId);
 
         if (existingRoute) {
           setExistingId(existingRoute.id);
@@ -173,7 +222,7 @@ export function RouteEditorScreen() {
           setSecondaryGradeFont(existingRoute.secondaryGradeFont);
           setFootRule(existingRoute.footRule);
           setFootRuleTouched(true);
-          setSetterName(existingRoute.setterName ?? '');
+          setSelectedSetters(parseSetterNames(existingRoute.setterName));
           setNotes(existingRoute.notes ?? '');
           setSteps(sortSteps(existingRoute.steps));
           setMetadataExpanded(false);
@@ -191,8 +240,10 @@ export function RouteEditorScreen() {
             if (importedDraft.secondaryGradeFont) {
               setSecondaryGradeFont(importedDraft.secondaryGradeFont);
             }
-            setSetterName(
-              importedDraft.setterName ?? cloudSettings.defaultSetterName ?? ''
+            setSelectedSetters(
+              parseSetterNames(
+                importedDraft.setterName ?? loadedCloudSettings.defaultSetterName
+              )
             );
             if (importedDraft.notes) {
               setNotes(importedDraft.notes);
@@ -202,11 +253,15 @@ export function RouteEditorScreen() {
             setAiImportBanner(
               `AI: ${importedDraft.steps.length} passaggi rilevati (${importedDraft.matchedHoldCount} prese agganciate). Controlla e premi Salva.`
             );
-          } else if (cloudSettings.defaultSetterName) {
-            setSetterName(cloudSettings.defaultSetterName);
+          } else if (loadedCloudSettings.defaultSetterName) {
+            setSelectedSetters(
+              parseSetterNames(loadedCloudSettings.defaultSetterName)
+            );
           }
-        } else if (cloudSettings.defaultSetterName) {
-          setSetterName(cloudSettings.defaultSetterName);
+        } else if (loadedCloudSettings.defaultSetterName) {
+          setSelectedSetters(
+            parseSetterNames(loadedCloudSettings.defaultSetterName)
+          );
         }
 
         if (wallHolds.length === 0) {
@@ -225,6 +280,242 @@ export function RouteEditorScreen() {
       active = false;
     };
   }, [importedParam, routeIdParam]);
+
+  const isAdmin = useMemo(
+    () =>
+      canManageLists(
+        cloudSettings ?? { role: 'viewer' },
+        isCloudConfigured()
+      ),
+    [cloudSettings]
+  );
+
+  const selectedSetterKeys = useMemo(
+    () => new Set(selectedSetters.map(normalizeSetterKey)),
+    [selectedSetters]
+  );
+
+  const setterOptions = useMemo<SetterOption[]>(() => {
+    const seen = new Set<string>();
+    const options: SetterOption[] = [];
+
+    for (const member of cloudMembers) {
+      const clean = member.displayName.trim();
+      if (!clean) continue;
+      const key = normalizeSetterKey(clean);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      options.push({
+        key,
+        name: clean,
+        source: 'member',
+        role: member.role,
+      });
+    }
+
+    const ownName = cloudSettings?.defaultSetterName?.trim() ?? '';
+    if (
+      ownName &&
+      cloudSettings &&
+      (cloudSettings.role === 'admin' || cloudSettings.role === 'friend')
+    ) {
+      const ownKey = normalizeSetterKey(ownName);
+      if (!seen.has(ownKey)) {
+        seen.add(ownKey);
+        options.push({
+          key: ownKey,
+          name: ownName,
+          source: 'member',
+          role: cloudSettings.role,
+        });
+      }
+    }
+
+    for (const guest of cloudSetters) {
+      const clean = guest.name.trim();
+      if (!clean) continue;
+      const key = normalizeSetterKey(clean);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      options.push({
+        key,
+        name: clean,
+        source: 'guest',
+        setterId: guest.id,
+      });
+    }
+
+    for (const current of selectedSetters) {
+      const clean = current.trim();
+      if (!clean) continue;
+      const key = normalizeSetterKey(clean);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      options.push({
+        key,
+        name: clean,
+        source: 'legacy',
+      });
+    }
+
+    return options.sort((a, b) =>
+      a.name.toLowerCase().localeCompare(b.name.toLowerCase())
+    );
+  }, [cloudMembers, cloudSetters, cloudSettings, selectedSetters]);
+
+  const formattedSelectedSetters = useMemo(
+    () => formatSetterNames(selectedSetters),
+    [selectedSetters]
+  );
+
+  const handleOpenSetterModal = useCallback(() => {
+    setAddSetterVisible(false);
+    setNewSetterName('');
+    setSetterModalVisible(true);
+    void Haptics.selectionAsync();
+    void Promise.all([listCloudMembers(), listCloudSetters()])
+      .then(([members, guestSetters]) => {
+        setCloudMembers(members);
+        setCloudSetters(guestSetters);
+      })
+      .catch(() => {});
+  }, []);
+
+  const handleCloseSetterModal = useCallback(() => {
+    setSetterModalVisible(false);
+    setAddSetterVisible(false);
+    setNewSetterName('');
+  }, []);
+
+  const handleToggleSetter = useCallback((targetName: string) => {
+    const key = normalizeSetterKey(targetName);
+    setSelectedSetters((prev) => {
+      const exists = prev.some((item) => normalizeSetterKey(item) === key);
+      if (exists) {
+        return prev.filter((item) => normalizeSetterKey(item) !== key);
+      }
+      return [...prev, targetName];
+    });
+    void Haptics.selectionAsync();
+  }, []);
+
+  const handleClearSetters = useCallback(() => {
+    setSelectedSetters([]);
+    void Haptics.selectionAsync();
+  }, []);
+
+  const handleAddGuestSetter = useCallback(async () => {
+    if (setterActionBusy || !isAdmin) {
+      return;
+    }
+    const trimmed = newSetterName.trim();
+    if (!trimmed) {
+      Alert.alert('Nome mancante', 'Inserisci il nome del tracciatore.');
+      return;
+    }
+    if (trimmed.includes(',')) {
+      Alert.alert(
+        'Nome non valido',
+        'Il nome del tracciatore non può contenere virgole.'
+      );
+      return;
+    }
+
+    const key = normalizeSetterKey(trimmed);
+    const existingOption = setterOptions.find((opt) => opt.key === key);
+    if (existingOption) {
+      setSelectedSetters((prev) =>
+        prev.some((item) => normalizeSetterKey(item) === key)
+          ? prev
+          : [...prev, existingOption.name]
+      );
+      setNewSetterName('');
+      setAddSetterVisible(false);
+      void Haptics.selectionAsync();
+      return;
+    }
+
+    setSetterActionBusy(true);
+    try {
+      const saved = await saveCloudSetter({ name: trimmed });
+      const refreshed = await listCloudSetters();
+      setCloudSetters(refreshed);
+      setSelectedSetters((prev) => {
+        const savedKey = normalizeSetterKey(saved.name);
+        if (prev.some((item) => normalizeSetterKey(item) === savedKey)) {
+          return prev;
+        }
+        return [...prev, saved.name];
+      });
+      setNewSetterName('');
+      setAddSetterVisible(false);
+      void queueAndPushSetterUpsert(saved.id);
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    } catch (error) {
+      const message =
+        error instanceof Error
+          ? error.message
+          : 'Impossibile aggiungere il tracciatore.';
+      Alert.alert('Errore', message);
+    } finally {
+      setSetterActionBusy(false);
+    }
+  }, [isAdmin, newSetterName, setterActionBusy, setterOptions]);
+
+  const performDeleteGuestSetter = useCallback(
+    async (setterId: string, setterDisplayName: string) => {
+      if (setterActionBusy || !isAdmin) {
+        return;
+      }
+      setSetterActionBusy(true);
+      try {
+        await deleteCloudSetter(setterId);
+        const refreshed = await listCloudSetters();
+        setCloudSetters(refreshed);
+        const removedKey = normalizeSetterKey(setterDisplayName);
+        setSelectedSetters((prev) =>
+          prev.filter((item) => normalizeSetterKey(item) !== removedKey)
+        );
+        void queueAndPushSetterDelete(setterId);
+        void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+      } catch (error) {
+        const message =
+          error instanceof Error
+            ? error.message
+            : 'Impossibile eliminare il tracciatore.';
+        Alert.alert('Errore', message);
+      } finally {
+        setSetterActionBusy(false);
+      }
+    },
+    [isAdmin, setterActionBusy]
+  );
+
+  const handleDeleteGuestSetter = useCallback(
+    (setterId: string, setterDisplayName: string) => {
+      if (!isAdmin || setterActionBusy) {
+        return;
+      }
+      const message = `Rimuovere "${setterDisplayName}" dall'elenco condiviso dei tracciatori? I tracciati già salvati manterranno il nome.`;
+      if (Platform.OS === 'web') {
+        if (typeof window === 'undefined' || window.confirm(message)) {
+          void performDeleteGuestSetter(setterId, setterDisplayName);
+        }
+        return;
+      }
+      Alert.alert('Rimuovi tracciatore', message, [
+        { text: 'Annulla', style: 'cancel' },
+        {
+          text: 'Rimuovi',
+          style: 'destructive',
+          onPress: () => {
+            void performDeleteGuestSetter(setterId, setterDisplayName);
+          },
+        },
+      ]);
+    },
+    [isAdmin, performDeleteGuestSetter, setterActionBusy]
+  );
 
   const nextStepOrder = useMemo(() => {
     const numbered = steps
@@ -441,7 +732,7 @@ export function RouteEditorScreen() {
 
     setSaving(true);
     try {
-      const trimmedSetter = setterName.trim();
+      const formattedSetter = formatSetterNames(selectedSetters);
       const trimmedNotes = notes.trim();
       const resolvedOwner = existingId ? existingOwnerDeviceId : localDeviceId;
       const savedRoute = await saveRouteWithSteps(
@@ -458,7 +749,7 @@ export function RouteEditorScreen() {
             ? { secondaryGradeFont }
             : {}),
           footRule,
-          ...(trimmedSetter.length > 0 ? { setterName: trimmedSetter } : {}),
+          ...(formattedSetter.length > 0 ? { setterName: formattedSetter } : {}),
           ...(trimmedNotes.length > 0 ? { notes: trimmedNotes } : {}),
         },
         steps.map((step) => ({
@@ -501,7 +792,7 @@ export function RouteEditorScreen() {
     router,
     saving,
     secondaryGradeFont,
-    setterName,
+    selectedSetters,
     steps,
   ]);
 
@@ -777,14 +1068,52 @@ export function RouteEditorScreen() {
                   </ScrollView>
                 </View>
 
-                <TextInput
-                  value={setterName}
-                  onChangeText={setSetterName}
-                  placeholder="Tracciatore (opzionale, es. Lorenzo)"
-                  placeholderTextColor="#8E95A9"
-                  maxLength={60}
-                  style={styles.notesInput}
-                />
+                <Pressable
+                  onPress={handleOpenSetterModal}
+                  accessibilityRole="button"
+                  accessibilityLabel={
+                    formattedSelectedSetters
+                      ? `Tracciatori selezionati: ${formattedSelectedSetters}`
+                      : 'Seleziona tracciatori'
+                  }
+                  style={({ pressed }) => [
+                    styles.setterPickerRow,
+                    pressed && styles.pressed,
+                  ]}
+                >
+                  <View style={styles.setterPickerTextWrap}>
+                    {formattedSelectedSetters ? (
+                      <Text numberOfLines={1} style={styles.setterPickerValue}>
+                        <Text style={styles.setterPickerPrefix}>
+                          Tracciatori:{' '}
+                        </Text>
+                        {formattedSelectedSetters}
+                      </Text>
+                    ) : (
+                      <Text
+                        numberOfLines={1}
+                        style={styles.setterPickerPlaceholder}
+                      >
+                        Seleziona tracciatori (opzionale)
+                      </Text>
+                    )}
+                  </View>
+                  <View style={styles.setterPickerRight}>
+                    {selectedSetters.length > 1 ? (
+                      <View
+                        style={[
+                          styles.setterCountPill,
+                          { backgroundColor: gradeColor },
+                        ]}
+                      >
+                        <Text style={styles.setterCountPillText}>
+                          {selectedSetters.length}
+                        </Text>
+                      </View>
+                    ) : null}
+                    <Text style={styles.setterPickerChevron}>▾</Text>
+                  </View>
+                </Pressable>
 
                 <View style={styles.commentsField}>
                   <Text style={styles.commentsLabel}>Commenti / Note</Text>
@@ -1147,6 +1476,243 @@ export function RouteEditorScreen() {
       </Modal>
 
       <Modal
+        visible={setterModalVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={handleCloseSetterModal}
+      >
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          style={styles.modalBackdrop}
+        >
+          <Pressable
+            style={styles.setterModalBackdropPress}
+            onPress={handleCloseSetterModal}
+          >
+            <Pressable style={styles.setterModalCard} onPress={() => {}}>
+              <View style={styles.setterModalHeader}>
+                <Text style={styles.setterModalTitle}>
+                  Seleziona Tracciatori
+                </Text>
+                {selectedSetters.length > 0 ? (
+                  <Pressable
+                    onPress={handleClearSetters}
+                    hitSlop={8}
+                    accessibilityRole="button"
+                    accessibilityLabel="Azzera tracciatori selezionati"
+                    style={({ pressed }) => [pressed && styles.pressed]}
+                  >
+                    <Text style={styles.setterClearText}>Azzera</Text>
+                  </Pressable>
+                ) : null}
+              </View>
+
+              <Text style={styles.setterModalSubtitle}>
+                Puoi selezionare uno o più tracciatori per questo tracciato.
+              </Text>
+
+              {setterOptions.length === 0 ? (
+                <View style={styles.setterEmptyBox}>
+                  <Text style={styles.setterEmptyText}>
+                    Nessun tracciatore disponibile.
+                  </Text>
+                  <Text style={styles.setterEmptySubtext}>
+                    {isAdmin
+                      ? 'Usa il tasto qui sotto per aggiungere tracciatori condivisi.'
+                      : 'Accedi dalla schermata Home per comparire in elenco.'}
+                  </Text>
+                </View>
+              ) : (
+                <ScrollView
+                  style={styles.setterListScroll}
+                  contentContainerStyle={styles.setterListContent}
+                  keyboardShouldPersistTaps="handled"
+                >
+                  {setterOptions.map((option) => {
+                    const isSelected = selectedSetterKeys.has(option.key);
+                    return (
+                      <View
+                        key={option.key}
+                        style={[
+                          styles.setterOptionRow,
+                          isSelected && { borderColor: gradeColor },
+                        ]}
+                      >
+                        <Pressable
+                          onPress={() => handleToggleSetter(option.name)}
+                          accessibilityRole="checkbox"
+                          accessibilityState={{ checked: isSelected }}
+                          accessibilityLabel={option.name}
+                          style={({ pressed }) => [
+                            styles.setterOptionMain,
+                            pressed && styles.pressed,
+                          ]}
+                        >
+                          <View
+                            style={[
+                              styles.setterCheckBox,
+                              isSelected
+                                ? {
+                                    backgroundColor: gradeColor,
+                                    borderColor: gradeColor,
+                                  }
+                                : styles.setterCheckBoxIdle,
+                            ]}
+                          >
+                            {isSelected ? (
+                              <CheckIcon size={13} color="#FFFFFF" />
+                            ) : null}
+                          </View>
+                          <Text
+                            numberOfLines={1}
+                            style={styles.setterOptionName}
+                          >
+                            {option.name}
+                          </Text>
+                          {option.source === 'member' &&
+                          option.role === 'admin' ? (
+                            <View style={styles.setterRoleBadge}>
+                              <Text style={styles.setterRoleBadgeText}>
+                                Admin
+                              </Text>
+                            </View>
+                          ) : option.source === 'guest' ? (
+                            <View style={styles.setterGuestBadge}>
+                              <Text style={styles.setterGuestBadgeText}>
+                                Ospite
+                              </Text>
+                            </View>
+                          ) : option.source === 'legacy' ? (
+                            <View style={styles.setterGuestBadge}>
+                              <Text style={styles.setterGuestBadgeText}>
+                                Esistente
+                              </Text>
+                            </View>
+                          ) : null}
+                        </Pressable>
+
+                        {isAdmin &&
+                        option.source === 'guest' &&
+                        option.setterId ? (
+                          <Pressable
+                            disabled={setterActionBusy}
+                            onPress={() =>
+                              handleDeleteGuestSetter(
+                                option.setterId!,
+                                option.name
+                              )
+                            }
+                            hitSlop={6}
+                            accessibilityRole="button"
+                            accessibilityLabel={`Rimuovi tracciatore ${option.name}`}
+                            style={({ pressed }) => [
+                              styles.setterDeleteButton,
+                              pressed && styles.pressed,
+                            ]}
+                          >
+                            <TrashIcon size={16} color="#EF4444" />
+                          </Pressable>
+                        ) : null}
+                      </View>
+                    );
+                  })}
+                </ScrollView>
+              )}
+
+              {isAdmin ? (
+                addSetterVisible ? (
+                  <View style={styles.addSetterCard}>
+                    <Text style={styles.addSetterLabel}>
+                      Nuovo tracciatore (condiviso con tutti)
+                    </Text>
+                    <TextInput
+                      value={newSetterName}
+                      onChangeText={setNewSetterName}
+                      placeholder="Nome tracciatore (es. Marco)"
+                      placeholderTextColor="#8E95A9"
+                      maxLength={40}
+                      autoFocus
+                      returnKeyType="done"
+                      onSubmitEditing={() => {
+                        void handleAddGuestSetter();
+                      }}
+                      style={styles.addSetterInput}
+                    />
+                    <View style={styles.addSetterActions}>
+                      <Pressable
+                        onPress={() => {
+                          setAddSetterVisible(false);
+                          setNewSetterName('');
+                        }}
+                        style={({ pressed }) => [
+                          styles.addSetterCancelButton,
+                          pressed && styles.pressed,
+                        ]}
+                      >
+                        <Text style={styles.addSetterCancelText}>Annulla</Text>
+                      </Pressable>
+                      <Pressable
+                        disabled={setterActionBusy || !newSetterName.trim()}
+                        onPress={() => {
+                          void handleAddGuestSetter();
+                        }}
+                        style={({ pressed }) => [
+                          styles.addSetterSaveButton,
+                          { backgroundColor: gradeColor },
+                          (setterActionBusy || !newSetterName.trim()) &&
+                            styles.savePillDisabled,
+                          pressed && styles.pressed,
+                        ]}
+                      >
+                        <Text style={styles.addSetterSaveText}>
+                          {setterActionBusy ? 'Salvo...' : 'Aggiungi'}
+                        </Text>
+                      </Pressable>
+                    </View>
+                  </View>
+                ) : (
+                  <Pressable
+                    onPress={() => {
+                      setAddSetterVisible(true);
+                      void Haptics.selectionAsync();
+                    }}
+                    accessibilityRole="button"
+                    accessibilityLabel="Aggiungi tracciatore non loggato"
+                    style={({ pressed }) => [
+                      styles.addSetterTrigger,
+                      pressed && styles.pressed,
+                    ]}
+                  >
+                    <PlusIcon size={16} color="#FFFFFF" />
+                    <Text style={styles.addSetterTriggerText}>
+                      Aggiungi tracciatore
+                    </Text>
+                  </Pressable>
+                )
+              ) : null}
+
+              <Pressable
+                onPress={handleCloseSetterModal}
+                accessibilityRole="button"
+                accessibilityLabel="Conferma tracciatori"
+                style={({ pressed }) => [
+                  styles.choicePrimaryButton,
+                  { backgroundColor: gradeColor },
+                  pressed && styles.pressed,
+                ]}
+              >
+                <Text style={styles.choicePrimaryButtonText}>
+                  {selectedSetters.length > 0
+                    ? `Conferma (${selectedSetters.length})`
+                    : 'Conferma'}
+                </Text>
+              </Pressable>
+            </Pressable>
+          </Pressable>
+        </KeyboardAvoidingView>
+      </Modal>
+
+      <Modal
         visible={draftStep !== null}
         transparent
         animationType="fade"
@@ -1390,15 +1956,257 @@ const styles = StyleSheet.create({
   smallChipTextIdle: {
     color: '#CBD5E1',
   },
-  notesInput: {
+  setterPickerRow: {
     minHeight: 42,
     backgroundColor: '#242934',
     borderWidth: 1,
     borderColor: '#363E50',
     borderRadius: 12,
     paddingHorizontal: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  setterPickerTextWrap: {
+    flex: 1,
+  },
+  setterPickerPrefix: {
+    color: '#8E95A9',
+    fontWeight: '600',
+  },
+  setterPickerValue: {
     color: '#FFFFFF',
     fontSize: 13,
+    fontWeight: '700',
+  },
+  setterPickerPlaceholder: {
+    color: '#8E95A9',
+    fontSize: 13,
+  },
+  setterPickerRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  setterCountPill: {
+    minWidth: 20,
+    height: 20,
+    borderRadius: 10,
+    paddingHorizontal: 6,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  setterCountPillText: {
+    color: '#FFFFFF',
+    fontSize: 11,
+    fontWeight: '800',
+  },
+  setterPickerChevron: {
+    color: '#8E95A9',
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  setterModalBackdropPress: {
+    flex: 1,
+    justifyContent: 'center',
+  },
+  setterModalCard: {
+    backgroundColor: '#181B22',
+    borderColor: '#2E3545',
+    borderRadius: 20,
+    borderWidth: 1,
+    padding: 18,
+    gap: 12,
+    maxHeight: '85%',
+  },
+  setterModalHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  setterModalTitle: {
+    color: '#FFFFFF',
+    fontSize: 17,
+    fontWeight: '800',
+  },
+  setterClearText: {
+    color: '#EF4444',
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  setterModalSubtitle: {
+    color: '#8E95A9',
+    fontSize: 13,
+    lineHeight: 18,
+  },
+  setterEmptyBox: {
+    backgroundColor: '#242934',
+    borderColor: '#363E50',
+    borderWidth: 1,
+    borderRadius: 12,
+    padding: 16,
+    alignItems: 'center',
+    gap: 4,
+  },
+  setterEmptyText: {
+    color: '#E2E8F0',
+    fontSize: 14,
+    fontWeight: '700',
+    textAlign: 'center',
+  },
+  setterEmptySubtext: {
+    color: '#8E95A9',
+    fontSize: 12,
+    textAlign: 'center',
+    lineHeight: 17,
+  },
+  setterListScroll: {
+    maxHeight: 260,
+  },
+  setterListContent: {
+    gap: 8,
+  },
+  setterOptionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#242934',
+    borderColor: '#363E50',
+    borderWidth: 1,
+    borderRadius: 12,
+    minHeight: 46,
+    paddingLeft: 12,
+    paddingRight: 8,
+    gap: 8,
+  },
+  setterOptionMain: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingVertical: 10,
+  },
+  setterCheckBox: {
+    width: 22,
+    height: 22,
+    borderRadius: 6,
+    borderWidth: 1.5,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  setterCheckBoxIdle: {
+    backgroundColor: '#181B22',
+    borderColor: '#4B5563',
+  },
+  setterOptionName: {
+    flex: 1,
+    color: '#FFFFFF',
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  setterRoleBadge: {
+    backgroundColor: 'rgba(236,28,62,0.18)',
+    borderColor: 'rgba(236,28,62,0.45)',
+    borderWidth: 1,
+    borderRadius: 999,
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+  },
+  setterRoleBadgeText: {
+    color: '#FDA4AF',
+    fontSize: 10,
+    fontWeight: '800',
+  },
+  setterGuestBadge: {
+    backgroundColor: '#181B22',
+    borderColor: '#363E50',
+    borderWidth: 1,
+    borderRadius: 999,
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+  },
+  setterGuestBadgeText: {
+    color: '#94A3B8',
+    fontSize: 10,
+    fontWeight: '700',
+  },
+  setterDeleteButton: {
+    width: 34,
+    height: 34,
+    borderRadius: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  addSetterTrigger: {
+    minHeight: 44,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderStyle: 'dashed',
+    borderColor: '#4B5563',
+    backgroundColor: '#242934',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingHorizontal: 14,
+  },
+  addSetterTriggerText: {
+    color: '#FFFFFF',
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  addSetterCard: {
+    backgroundColor: '#242934',
+    borderColor: '#363E50',
+    borderWidth: 1,
+    borderRadius: 12,
+    padding: 12,
+    gap: 10,
+  },
+  addSetterLabel: {
+    color: '#CBD5E1',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  addSetterInput: {
+    minHeight: 40,
+    backgroundColor: '#181B22',
+    borderColor: '#363E50',
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    color: '#FFFFFF',
+    fontSize: 14,
+  },
+  addSetterActions: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    gap: 8,
+  },
+  addSetterCancelButton: {
+    minHeight: 36,
+    paddingHorizontal: 14,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  addSetterCancelText: {
+    color: '#9CA3AF',
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  addSetterSaveButton: {
+    minHeight: 36,
+    paddingHorizontal: 16,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  addSetterSaveText: {
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: '800',
   },
   commentsField: {
     gap: 5,
