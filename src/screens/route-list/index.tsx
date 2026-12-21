@@ -17,7 +17,11 @@ import {
   canManageLists,
   canModifyRoute,
 } from '@/cloud/permissions';
-import { queueAndPushRouteDelete, syncWithCloud } from '@/cloud/sync-service';
+import {
+  queueAndPushRouteDelete,
+  queueAndPushRouteState,
+  syncWithCloud,
+} from '@/cloud/sync-service';
 import { AddToListModal } from '@/components/add-to-list-modal';
 import { RouteCard } from '@/components/route-card';
 import { RouteFiltersModal } from '@/components/route-filters-modal';
@@ -172,13 +176,13 @@ export function RouteListScreen({ type }: RouteListScreenProps) {
     setFiltersModalVisible(false);
   }, []);
 
-  const promptNeedPin = useCallback(
+  const promptNeedAuth = useCallback(
     (message: string) => {
-      Alert.alert('PIN richiesto', message, [
+      Alert.alert('Accesso richiesto', message, [
         { text: 'Annulla', style: 'cancel' },
         {
-          text: 'Vai a Muro',
-          onPress: () => router.navigate('/(tabs)/wall'),
+          text: 'Vai alla Home',
+          onPress: () => router.navigate('/'),
         },
       ]);
     },
@@ -203,29 +207,33 @@ export function RouteListScreen({ type }: RouteListScreenProps) {
     if (
       !canCreateRoute(cloudSettings ?? { role: 'viewer' }, isCloudConfigured())
     ) {
-      promptNeedPin(
-        'Inserisci il PIN del gruppo nella scheda Muro & Backup per creare nuovi tracciati condivisi.'
+      promptNeedAuth(
+        'Accedi o registrati nella tab Home per creare nuovi tracciati condivisi.'
       );
       return;
     }
     router.push({ pathname: '/route-editor', params: { type } });
-  }, [cloudSettings, promptNeedPin, router, type, wall]);
+  }, [cloudSettings, promptNeedAuth, router, type, wall]);
 
   const handleEditRoute = useCallback(
     (id: string) => {
       const target = routes.find((r) => r.id === id);
-      const settings = cloudSettings ?? { role: 'viewer' as const, deviceId: '' };
+      const settings = cloudSettings ?? {
+        role: 'viewer' as const,
+        deviceId: '',
+        userId: null,
+      };
       if (target && !canModifyRoute(target, settings, isCloudConfigured())) {
-        promptNeedPin(
+        promptNeedAuth(
           settings.role === 'viewer'
-            ? 'Inserisci il PIN del gruppo in Muro & Backup per modificare i tuoi tracciati.'
-            : 'Puoi modificare solo i tracciati creati da questo telefono (o con PIN Admin).'
+            ? 'Accedi o registrati nella tab Home per modificare i tuoi tracciati.'
+            : 'Puoi modificare solo i tracciati creati dal tuo account (o da Admin).'
         );
         return;
       }
       router.push({ pathname: '/route-editor', params: { id } });
     },
-    [cloudSettings, promptNeedPin, router, routes]
+    [cloudSettings, promptNeedAuth, router, routes]
   );
 
   const handleShareJson = useCallback(
@@ -250,12 +258,16 @@ export function RouteListScreen({ type }: RouteListScreenProps) {
   const handleDeleteRoute = useCallback(
     (id: string) => {
       const target = routes.find((r) => r.id === id);
-      const settings = cloudSettings ?? { role: 'viewer' as const, deviceId: '' };
+      const settings = cloudSettings ?? {
+        role: 'viewer' as const,
+        deviceId: '',
+        userId: null,
+      };
       if (target && !canModifyRoute(target, settings, isCloudConfigured())) {
-        promptNeedPin(
+        promptNeedAuth(
           settings.role === 'viewer'
-            ? 'Inserisci il PIN del gruppo in Muro & Backup per eliminare i tuoi tracciati.'
-            : 'Puoi eliminare solo i tracciati creati da questo telefono (o con PIN Admin).'
+            ? 'Accedi o registrati nella tab Home per eliminare i tuoi tracciati.'
+            : 'Puoi eliminare solo i tracciati creati dal tuo account (o da Admin).'
         );
         return;
       }
@@ -287,7 +299,7 @@ export function RouteListScreen({ type }: RouteListScreenProps) {
         ]
       );
     },
-    [cloudSettings, loadData, promptNeedPin, routes]
+    [cloudSettings, loadData, promptNeedAuth, routes]
   );
 
   const handleToggleCompleted = useCallback(
@@ -308,6 +320,7 @@ export function RouteListScreen({ type }: RouteListScreenProps) {
               route.id === id ? { ...route, isCompleted: persisted } : route
             )
           );
+          void queueAndPushRouteState(id);
         } catch (error) {
           console.error('Errore aggiornamento stato chiusura:', error);
           await loadData(false);
@@ -333,6 +346,7 @@ export function RouteListScreen({ type }: RouteListScreenProps) {
               route.id === id ? { ...route, isFavorite: persisted } : route
             )
           );
+          void queueAndPushRouteState(id);
         } catch (error) {
           console.error('Errore aggiornamento preferito:', error);
           await loadData(false);

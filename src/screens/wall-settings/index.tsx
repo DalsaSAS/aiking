@@ -210,20 +210,20 @@ export function WallSettingsScreen() {
     canCreateRoute(
       cloudSettings ?? { role: 'viewer' },
       isCloudConfigured()
-    ) && Boolean(cloudSettings?.pin?.trim());
+    ) && Boolean(cloudSettings?.sessionToken?.trim());
 
   const requireAdminWallAlert = useCallback(() => {
     Alert.alert(
       'Solo Admin',
-      'Per cambiare le foto del muro o mappare le prese inserisci prima il PIN Admin nella sezione Cloud Condiviso.'
+      'Per cambiare le foto del muro o mappare le prese accedi con un account Admin nella tab Home.'
     );
   }, []);
 
   const handleOpenPhotoImport = useCallback(() => {
     if (!canImportFromPhoto) {
       Alert.alert(
-        'Codice Amico richiesto',
-        'Questa funzione è riservata a chi possiede il Codice Amico (o Admin). Inseriscilo prima nella sezione Cloud Condiviso qui sopra.'
+        'Accesso richiesto',
+        'Questa funzione è riservata agli utenti registrati. Accedi o registrati nella tab Home.'
       );
       return;
     }
@@ -240,11 +240,11 @@ export function WallSettingsScreen() {
 
   const runPhotoImportFromAsset = useCallback(
     async (asset: ImagePicker.ImagePickerAsset, targetType: RouteType) => {
-      const pin = cloudSettings?.pin?.trim() ?? '';
-      if (!pin || !wall?.imageUri) {
+      const sessionToken = cloudSettings?.sessionToken?.trim() ?? '';
+      if (!sessionToken || !wall?.imageUri) {
         Alert.alert(
-          'Codice Amico richiesto',
-          'Inserisci prima il Codice Amico o Admin nella sezione Cloud Condiviso.'
+          'Accesso richiesto',
+          'Accedi o registrati nella tab Home per importare un tracciato da foto.'
         );
         return;
       }
@@ -253,7 +253,7 @@ export function WallSettingsScreen() {
       try {
         const [analysis, allHolds] = await Promise.all([
           analyzeRoutePhotoWithAi({
-            pin,
+            sessionToken,
             paperPhotoUri: asset.uri,
             paperPhotoBase64: asset.base64,
             paperPhotoMimeType: asset.mimeType,
@@ -289,7 +289,7 @@ export function WallSettingsScreen() {
         setBusyLabel(null);
       }
     },
-    [cloudSettings?.pin, router, wall?.imageUri]
+    [cloudSettings?.sessionToken, router, wall?.imageUri]
   );
 
   const pickRouteSheetPhoto = useCallback(
@@ -865,7 +865,7 @@ export function WallSettingsScreen() {
                           { color: colors.mutedText },
                         ]}
                       >
-                        Amici
+                        Account
                       </Text>
                     </View>
                   ) : null}
@@ -875,7 +875,7 @@ export function WallSettingsScreen() {
                 >
                   {canImportFromPhoto
                     ? 'Fotografa un foglio del muro annotato e precompila il tracciato'
-                    : 'Richiede Codice Amico (o Admin) nel Cloud Condiviso'}
+                    : 'Accedi o registrati nella tab Home per usare questa funzione'}
                 </Text>
               </View>
               {canImportFromPhoto ? (

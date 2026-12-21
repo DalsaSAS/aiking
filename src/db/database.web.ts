@@ -111,7 +111,9 @@ function buildSeedState(): WebStoreState {
     cloudSetters: [],
     cloudSettings: {
       deviceId: createId(),
-      pin: '',
+      sessionToken: '',
+      userId: null,
+      username: '',
       role: 'viewer',
       defaultSetterName: '',
       lastSyncedAt: null,
@@ -216,12 +218,54 @@ export async function getWebState(): Promise<WebStoreState> {
         if (!existing.cloudSettings?.deviceId) {
           existing.cloudSettings = {
             deviceId: createId(),
-            pin: '',
+            sessionToken: '',
+            userId: null,
+            username: '',
             role: 'viewer',
             defaultSetterName: '',
             lastSyncedAt: null,
           };
           migrated = true;
+        } else {
+          const rawSettings = existing.cloudSettings as CloudSettings & {
+            pin?: unknown;
+          };
+          if (typeof rawSettings.sessionToken !== 'string') {
+            existing.cloudSettings = {
+              deviceId: rawSettings.deviceId,
+              sessionToken: '',
+              userId: null,
+              username: '',
+              role: 'viewer',
+              defaultSetterName: '',
+              lastSyncedAt: rawSettings.lastSyncedAt ?? null,
+            };
+            migrated = true;
+          } else {
+            if ('pin' in rawSettings) {
+              delete rawSettings.pin;
+              migrated = true;
+            }
+            if (rawSettings.userId === undefined) {
+              rawSettings.userId = null;
+              migrated = true;
+            }
+            if (typeof rawSettings.username !== 'string') {
+              rawSettings.username = '';
+              migrated = true;
+            }
+            if (
+              !rawSettings.sessionToken.trim() &&
+              rawSettings.role !== 'viewer'
+            ) {
+              rawSettings.sessionToken = '';
+              rawSettings.userId = null;
+              rawSettings.username = '';
+              rawSettings.role = 'viewer';
+              rawSettings.defaultSetterName = '';
+              migrated = true;
+            }
+          }
         }
         if (!Array.isArray(existing.syncQueue)) {
           existing.syncQueue = [];

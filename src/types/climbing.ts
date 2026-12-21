@@ -87,13 +87,21 @@ export type CloudRole = 'viewer' | 'friend' | 'admin';
 
 export interface CloudSettings {
   deviceId: string;
-  pin: string;
+  sessionToken: string;
+  userId: string | null;
+  username: string;
   role: CloudRole;
   defaultSetterName: string;
   lastSyncedAt: string | null;
 }
 
-export type SyncEntityType = 'route' | 'wall' | 'holds' | 'list' | 'setter';
+export type SyncEntityType =
+  | 'route'
+  | 'wall'
+  | 'holds'
+  | 'list'
+  | 'setter'
+  | 'route_state';
 export type SyncActionType = 'upsert' | 'delete' | 'replace' | 'grade';
 
 export type SyncQueueOperation =
@@ -111,10 +119,19 @@ export interface RouteList {
 }
 
 export interface CloudMember {
-  deviceId: string;
-  displayName: string;
+  deviceId: string; // stores user.id for compatibility with SQLite PK
+  userId?: string; // user.id
+  displayName: string; // user.username
   role: Exclude<CloudRole, 'viewer'>;
+  createdAt?: string;
   lastSeenAt: string;
+}
+
+export interface UserRouteState {
+  routeId: string;
+  isCompleted: boolean;
+  isFavorite: boolean;
+  updatedAt: string;
 }
 
 export interface CloudSetter {
@@ -145,6 +162,7 @@ export interface Route {
   createdAt: string;
   updatedAt?: string;
   ownerDeviceId?: string;
+  ownerUserId?: string;
   isCompleted?: boolean;
   isFavorite?: boolean;
 }

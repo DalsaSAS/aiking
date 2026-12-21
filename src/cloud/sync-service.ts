@@ -1,9 +1,12 @@
 import { WALL_LEFT_ID, WALL_SECONDARY_ID } from '@/constants';
 import {
   applyCloudPullBatch,
+  clearLocalUserRouteStates,
+  clearSyncQueue,
   enqueueSyncItem,
   getCloudSetter,
   getCloudSettings,
+  getRouteFlags,
   getRouteList,
   getRouteWithSteps,
   getSyncQueueCount,
@@ -11,12 +14,12 @@ import {
   listAllRoutesWithSteps,
   listCloudSetters,
   listHolds,
+  listLocalMarkedRouteStates,
   listRouteLists,
   listSyncQueue,
   readWallPhotoForCloud,
   removeSyncQueueItem,
   saveCloudSettingsPatch,
-  upsertLocalCloudMember,
   type CloudPullBatch,
 } from '@/db/repository';
 import type {
@@ -26,38 +29,47 @@ import type {
   FontGrade,
   RouteList,
   RouteWithSteps,
+  UserRouteState,
 } from '@/types/climbing';
 import { isCloudConfigured } from './config';
+import { computeMaxUpdatedAt, normalizeRouteListIds } from './permissions';
 import {
-  computeMaxUpdatedAt,
-  normalizeRouteListIds,
-  resolveMemberDisplayName,
-} from './permissions';
-import {
+  adminDeleteCloudUser,
+  adminResetCloudUserPassword,
+  adminSetCloudUserRole,
   fetchCloudHolds,
   fetchCloudLists,
-  fetchCloudMembers,
   fetchCloudRoutes,
   fetchCloudSetters,
+  fetchCloudUserRouteStates,
+  fetchCloudUsers,
   fetchCloudWallImage,
   fetchCloudWalls,
+  loginCloudUser,
+  logoutCloudUser,
+  mergeCloudUserRouteStates,
   pushCloudHoldsReplace,
   pushCloudListDelete,
   pushCloudListUpsert,
-  pushCloudMemberRegister,
   pushCloudProjectGrade,
   pushCloudRouteDelete,
   pushCloudRouteUpsert,
   pushCloudSecondaryWallDelete,
   pushCloudSetterDelete,
   pushCloudSetterUpsert,
+  pushCloudUserRouteState,
   pushCloudWallUpsert,
-  verifyCloudPin,
+  registerCloudUser,
+  verifyCloudSession,
   type CloudListRow,
-  type CloudMemberRow,
   type CloudRouteRow,
   type CloudSetterRow,
+  type CloudUserInfo,
+  type CloudUserRouteStateRow,
+  type CloudUserRow,
 } from './supabase-client';
+
+export type { CloudUserInfo };
 
 export interface SyncResult {
   synced: boolean;
@@ -70,6 +82,8 @@ export interface SyncResult {
 }
 
 let activeSyncPromise: Promise<SyncResult> | null = null;
+let activeSyncGen = 0;
+let sessionGeneration = 0;
 
 function mapCloudRouteRowToRouteWithSteps(row: CloudRouteRow): RouteWithSteps {
   const rawSteps = Array.isArray(row.steps_json) ? row.steps_json : [];
@@ -87,6 +101,7 @@ function mapCloudRouteRowToRouteWithSteps(row: CloudRouteRow): RouteWithSteps {
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     ...(row.owner_device_id ? { ownerDeviceId: row.owner_device_id } : {}),
+    ...(row.owner_user_id ? { ownerUserId: row.owner_user_id } : {}),
     steps: rawSteps.map((step) => ({
       ...step,
       routeId: row.id,
@@ -107,12 +122,25 @@ function mapCloudListRowToRouteList(row: CloudListRow): RouteList {
   };
 }
 
-function mapCloudMemberRowToCloudMember(row: CloudMemberRow): CloudMember {
+function mapCloudUserRowToCloudMember(row: CloudUserRow): CloudMember {
   return {
-    deviceId: row.device_id,
-    displayName: row.display_name,
+    deviceId: row.id,
+    userId: row.id,
+    displayName: row.username,
     role: row.role === 'admin' ? 'admin' : 'friend',
+    createdAt: row.created_at,
     lastSeenAt: row.last_seen_at,
+  };
+}
+
+function mapCloudUserRouteStateRowToUserRouteState(
+  row: CloudUserRouteStateRow
+): UserRouteState {
+  return {
+    routeId: row.route_id,
+    isCompleted: Boolean(row.is_completed),
+    isFavorite: Boolean(row.is_favorite),
+    updatedAt: row.updated_at,
   };
 }
 
@@ -125,58 +153,22 @@ function mapCloudSetterRowToCloudSetter(row: CloudSetterRow): CloudSetter {
   };
 }
 
-export async function registerCurrentMemberInCloud(): Promise<void> {
-  const settings = await getCloudSettings();
-  if (
-    (settings.role !== 'friend' && settings.role !== 'admin') ||
-    !settings.pin.trim()
-  ) {
-    return;
-  }
-
-  const displayName = resolveMemberDisplayName(
-    settings.defaultSetterName,
-    settings.role
-  );
-  const nowIso = new Date().toISOString();
-
-  await upsertLocalCloudMember({
-    deviceId: settings.deviceId,
-    displayName,
-    role: settings.role,
-    lastSeenAt: nowIso,
-  });
-
-  if (!isCloudConfigured()) {
-    return;
-  }
-
-  try {
-    const remote = await pushCloudMemberRegister(
-      settings.pin,
-      settings.deviceId,
-      displayName
-    );
-    await upsertLocalCloudMember({
-      deviceId: remote.deviceId || settings.deviceId,
-      displayName: remote.displayName || displayName,
-      role: remote.role === 'admin' ? 'admin' : 'friend',
-      lastSeenAt: remote.lastSeenAt || nowIso,
-    });
-  } catch {
-    // Silently ignore if offline or SQL migration not yet run
-  }
-}
-
 function isAuthorizationError(error: unknown): boolean {
   if (!(error instanceof Error)) {
     return false;
   }
+  const code = (error as { code?: unknown }).code;
+  if (code === '42501') {
+    return true;
+  }
   const msg = error.message.toLowerCase();
   return (
+    msg.includes('sessione non valida') ||
+    msg.includes('nome utente o password') ||
     msg.includes('pin non valido') ||
-    msg.includes('solo l\'admin') ||
-    msg.includes('solo i tracciati creati da questo dispositivo') ||
+    msg.includes("solo l'admin") ||
+    msg.includes('puoi modificare solo') ||
+    msg.includes('puoi eliminare solo') ||
     msg.includes('già stato gradato') ||
     msg.includes('solo il grado mancante') ||
     msg.includes('tracciato non trovato') ||
@@ -185,28 +177,162 @@ function isAuthorizationError(error: unknown): boolean {
   );
 }
 
-export async function authenticateCloudPin(
-  pin: string
-): Promise<{ role: CloudRole; valid: boolean }> {
-  const trimmed = pin.trim();
-  if (!trimmed) {
-    await saveCloudSettingsPatch({ pin: '', role: 'viewer' });
-    return { role: 'viewer', valid: true };
-  }
-
+export async function registerCloudAccount(
+  username: string,
+  password: string
+): Promise<CloudUserInfo> {
   if (!isCloudConfigured()) {
     throw new Error(
       'Configura prima SUPABASE_URL e SUPABASE_ANON_KEY in src/cloud/config.ts.'
     );
   }
 
-  const verified = await verifyCloudPin(trimmed);
-  if (verified === 'invalid') {
-    return { role: 'viewer', valid: false };
+  const trimmedUsername = username.trim();
+  const settings = await getCloudSettings();
+  const res = await registerCloudUser(
+    trimmedUsername,
+    password,
+    settings.deviceId
+  );
+
+  const marked = await listLocalMarkedRouteStates();
+
+  sessionGeneration += 1;
+  await saveCloudSettingsPatch({
+    sessionToken: res.token,
+    userId: res.user.id,
+    username: res.user.username,
+    defaultSetterName: res.user.username,
+    role: res.user.role,
+    lastSyncedAt: null,
+  });
+
+  if (marked.length > 0) {
+    try {
+      await mergeCloudUserRouteStates(res.token, marked);
+    } catch {
+      for (const item of marked) {
+        await enqueueSyncItem({
+          entityType: 'route_state',
+          entityId: item.routeId,
+          action: 'upsert',
+        });
+      }
+    }
   }
 
-  await saveCloudSettingsPatch({ pin: trimmed, role: verified });
-  return { role: verified, valid: true };
+  await syncWithCloud(true);
+  return res.user;
+}
+
+export async function loginCloudAccount(
+  username: string,
+  password: string
+): Promise<CloudUserInfo> {
+  if (!isCloudConfigured()) {
+    throw new Error(
+      'Configura prima SUPABASE_URL e SUPABASE_ANON_KEY in src/cloud/config.ts.'
+    );
+  }
+
+  const trimmedUsername = username.trim();
+  const settings = await getCloudSettings();
+  const wasViewer = settings.role === 'viewer';
+
+  const res = await loginCloudUser(
+    trimmedUsername,
+    password,
+    settings.deviceId
+  );
+
+  const marked = wasViewer ? await listLocalMarkedRouteStates() : [];
+
+  sessionGeneration += 1;
+  if (!wasViewer && settings.userId !== res.user.id) {
+    await clearSyncQueue();
+    await clearLocalUserRouteStates();
+  }
+
+  await saveCloudSettingsPatch({
+    sessionToken: res.token,
+    userId: res.user.id,
+    username: res.user.username,
+    defaultSetterName: res.user.username,
+    role: res.user.role,
+    lastSyncedAt: null,
+  });
+
+  if (wasViewer && marked.length > 0) {
+    try {
+      await mergeCloudUserRouteStates(res.token, marked);
+    } catch {
+      for (const item of marked) {
+        await enqueueSyncItem({
+          entityType: 'route_state',
+          entityId: item.routeId,
+          action: 'upsert',
+        });
+      }
+    }
+  }
+
+  await syncWithCloud(true);
+  return res.user;
+}
+
+export async function logoutCloudAccount(): Promise<void> {
+  const settings = await getCloudSettings();
+  const token = settings.sessionToken.trim();
+  sessionGeneration += 1;
+
+  if (token && isCloudConfigured()) {
+    await logoutCloudUser(token).catch(() => {});
+  }
+
+  await saveCloudSettingsPatch({
+    sessionToken: '',
+    userId: null,
+    username: '',
+    defaultSetterName: '',
+    role: 'viewer',
+  });
+  await clearSyncQueue();
+  await clearLocalUserRouteStates();
+}
+
+async function requireAdminSessionToken(): Promise<string> {
+  if (!isCloudConfigured()) {
+    throw new Error('Cloud Supabase non configurato.');
+  }
+  const settings = await getCloudSettings();
+  const token = settings.sessionToken.trim();
+  if (settings.role !== 'admin' || !token) {
+    throw new Error('Solo gli Admin possono gestire gli utenti.');
+  }
+  return token;
+}
+
+export async function resetCloudUserPassword(
+  targetUserId: string,
+  newPassword: string
+): Promise<void> {
+  const token = await requireAdminSessionToken();
+  await adminResetCloudUserPassword(token, targetUserId, newPassword);
+}
+
+export async function setCloudUserRole(
+  targetUserId: string,
+  role: Exclude<CloudRole, 'viewer'>
+): Promise<void> {
+  const token = await requireAdminSessionToken();
+  await adminSetCloudUserRole(token, targetUserId, role);
+  await syncWithCloud(false);
+}
+
+export async function deleteCloudUser(targetUserId: string): Promise<void> {
+  const token = await requireAdminSessionToken();
+  await adminDeleteCloudUser(token, targetUserId);
+  await syncWithCloud(false);
 }
 
 async function flushPendingSyncQueue(): Promise<{
@@ -214,8 +340,9 @@ async function flushPendingSyncQueue(): Promise<{
   firstError?: string;
 }> {
   const settings = await getCloudSettings();
+  const token = settings.sessionToken.trim();
   const queue = await listSyncQueue();
-  if (queue.length === 0 || !settings.pin) {
+  if (queue.length === 0 || !token) {
     return { pushed: 0 };
   }
 
@@ -226,11 +353,7 @@ async function flushPendingSyncQueue(): Promise<{
     try {
       if (item.entityType === 'route') {
         if (item.action === 'delete') {
-          await pushCloudRouteDelete(
-            settings.pin,
-            settings.deviceId,
-            item.entityId
-          );
+          await pushCloudRouteDelete(token, settings.deviceId, item.entityId);
           await removeSyncQueueItem(item.id);
           pushed += 1;
         } else if (item.action === 'upsert') {
@@ -239,7 +362,7 @@ async function flushPendingSyncQueue(): Promise<{
             await removeSyncQueueItem(item.id);
             continue;
           }
-          await pushCloudRouteUpsert(settings.pin, settings.deviceId, fresh);
+          await pushCloudRouteUpsert(token, settings.deviceId, fresh);
           await removeSyncQueueItem(item.id);
           pushed += 1;
         } else if (item.action === 'grade') {
@@ -279,7 +402,7 @@ async function flushPendingSyncQueue(): Promise<{
             };
           }
           await pushCloudProjectGrade(
-            settings.pin,
+            token,
             item.entityId,
             payload.gradeFont,
             payload.secondaryGradeFont
@@ -287,9 +410,26 @@ async function flushPendingSyncQueue(): Promise<{
           await removeSyncQueueItem(item.id);
           pushed += 1;
         }
+      } else if (item.entityType === 'route_state') {
+        const flags = await getRouteFlags(item.entityId);
+        if (!flags) {
+          await removeSyncQueueItem(item.id);
+          continue;
+        }
+        await pushCloudUserRouteState(
+          token,
+          item.entityId,
+          flags.isCompleted,
+          flags.isFavorite
+        );
+        await removeSyncQueueItem(item.id);
+        pushed += 1;
       } else if (item.entityType === 'wall') {
-        if (item.action === 'delete' && Number(item.entityId) === WALL_SECONDARY_ID) {
-          await pushCloudSecondaryWallDelete(settings.pin);
+        if (
+          item.action === 'delete' &&
+          Number(item.entityId) === WALL_SECONDARY_ID
+        ) {
+          await pushCloudSecondaryWallDelete(token);
           await removeSyncQueueItem(item.id);
           pushed += 1;
         } else if (item.action === 'upsert') {
@@ -306,7 +446,7 @@ async function flushPendingSyncQueue(): Promise<{
             continue;
           }
           const img = await readWallPhotoForCloud(targetWall.imageUri);
-          await pushCloudWallUpsert(settings.pin, {
+          await pushCloudWallUpsert(token, {
             id: targetWall.id,
             name: targetWall.name,
             imageWidth: targetWall.imageWidth,
@@ -319,12 +459,12 @@ async function flushPendingSyncQueue(): Promise<{
         }
       } else if (item.entityType === 'holds' && item.action === 'replace') {
         const holds = await listHolds();
-        await pushCloudHoldsReplace(settings.pin, holds);
+        await pushCloudHoldsReplace(token, holds);
         await removeSyncQueueItem(item.id);
         pushed += 1;
       } else if (item.entityType === 'list') {
         if (item.action === 'delete') {
-          await pushCloudListDelete(settings.pin, item.entityId);
+          await pushCloudListDelete(token, item.entityId);
           await removeSyncQueueItem(item.id);
           pushed += 1;
         } else if (item.action === 'upsert') {
@@ -333,13 +473,13 @@ async function flushPendingSyncQueue(): Promise<{
             await removeSyncQueueItem(item.id);
             continue;
           }
-          await pushCloudListUpsert(settings.pin, fresh);
+          await pushCloudListUpsert(token, fresh);
           await removeSyncQueueItem(item.id);
           pushed += 1;
         }
       } else if (item.entityType === 'setter') {
         if (item.action === 'delete') {
-          await pushCloudSetterDelete(settings.pin, item.entityId);
+          await pushCloudSetterDelete(token, item.entityId);
           await removeSyncQueueItem(item.id);
           pushed += 1;
         } else if (item.action === 'upsert') {
@@ -348,7 +488,7 @@ async function flushPendingSyncQueue(): Promise<{
             await removeSyncQueueItem(item.id);
             continue;
           }
-          await pushCloudSetterUpsert(settings.pin, fresh);
+          await pushCloudSetterUpsert(token, fresh);
           await removeSyncQueueItem(item.id);
           pushed += 1;
         }
@@ -384,32 +524,95 @@ async function performSync(forceFullPull = false): Promise<SyncResult> {
     };
   }
 
-  try {
-    const pushOutcome = await flushPendingSyncQueue();
-    const settings = await getCloudSettings();
-    const since = forceFullPull ? null : settings.lastSyncedAt;
+  const syncGen = sessionGeneration;
 
-    if (
-      (settings.role === 'friend' || settings.role === 'admin') &&
-      settings.pin.trim()
-    ) {
-      await registerCurrentMemberInCloud();
+  try {
+    let settings = await getCloudSettings();
+    let activeToken = settings.sessionToken.trim();
+
+    if (activeToken) {
+      try {
+        const verification = await verifyCloudSession(activeToken);
+        if (syncGen !== sessionGeneration) {
+          return {
+            synced: false,
+            pushed: 0,
+            pulledRoutes: 0,
+            removedRoutes: 0,
+            pulledHolds: 0,
+            pendingCount: await getSyncQueueCount(),
+          };
+        }
+
+        if (!verification.valid || !verification.user) {
+          await saveCloudSettingsPatch({
+            sessionToken: '',
+            userId: null,
+            username: '',
+            defaultSetterName: '',
+            role: 'viewer',
+          });
+          await clearSyncQueue();
+          await clearLocalUserRouteStates();
+          activeToken = '';
+          settings = await getCloudSettings();
+        } else {
+          const user = verification.user;
+          if (
+            user.role !== settings.role ||
+            user.username !== settings.username ||
+            user.id !== settings.userId ||
+            settings.defaultSetterName !== user.username
+          ) {
+            await saveCloudSettingsPatch({
+              userId: user.id,
+              username: user.username,
+              defaultSetterName: user.username,
+              role: user.role,
+            });
+            settings = await getCloudSettings();
+          }
+        }
+      } catch {
+        // Network/transient error: keep local session intact so offline fails cleanly.
+      }
     }
+
+    const pushOutcome = activeToken
+      ? await flushPendingSyncQueue()
+      : { pushed: 0 };
+
+    if (syncGen !== sessionGeneration) {
+      return {
+        synced: false,
+        pushed: pushOutcome.pushed,
+        pulledRoutes: 0,
+        removedRoutes: 0,
+        pulledHolds: 0,
+        pendingCount: await getSyncQueueCount(),
+      };
+    }
+
+    const since = forceFullPull ? null : settings.lastSyncedAt;
 
     const [
       cloudWalls,
       cloudHolds,
       cloudRoutes,
       cloudLists,
-      cloudMembers,
+      cloudUsers,
       cloudSetters,
+      cloudUserRouteStates,
     ] = await Promise.all([
       fetchCloudWalls(since),
       fetchCloudHolds(since),
       fetchCloudRoutes(since),
       fetchCloudLists(since).catch(() => null),
-      fetchCloudMembers().catch(() => null),
+      fetchCloudUsers().catch(() => null),
       fetchCloudSetters(since).catch(() => null),
+      activeToken
+        ? fetchCloudUserRouteStates(activeToken, since).catch(() => null)
+        : Promise.resolve(null),
     ]);
 
     const {
@@ -457,6 +660,17 @@ async function performSync(forceFullPull = false): Promise<SyncResult> {
       });
     }
 
+    if (syncGen !== sessionGeneration) {
+      return {
+        synced: false,
+        pushed: pushOutcome.pushed,
+        pulledRoutes: 0,
+        removedRoutes: 0,
+        pulledHolds: 0,
+        pendingCount: await getSyncQueueCount(),
+      };
+    }
+
     const batch: CloudPullBatch = {
       walls: wallsWithImages,
       holds: cloudHolds.map((h) => ({
@@ -479,9 +693,9 @@ async function performSync(forceFullPull = false): Promise<SyncResult> {
             })),
           }
         : {}),
-      ...(cloudMembers !== null
+      ...(cloudUsers !== null
         ? {
-            members: cloudMembers.map(mapCloudMemberRowToCloudMember),
+            members: cloudUsers.map(mapCloudUserRowToCloudMember),
           }
         : {}),
       ...(cloudSetters !== null
@@ -490,6 +704,14 @@ async function performSync(forceFullPull = false): Promise<SyncResult> {
               setter: mapCloudSetterRowToCloudSetter(s),
               deletedAt: s.deleted_at,
             })),
+          }
+        : {}),
+      ...(cloudUserRouteStates !== null
+        ? {
+            userRouteStates: cloudUserRouteStates.map(
+              mapCloudUserRouteStateRowToUserRouteState
+            ),
+            userRouteStatesFullSnapshot: since === null,
           }
         : {}),
     };
@@ -503,11 +725,14 @@ async function performSync(forceFullPull = false): Promise<SyncResult> {
         ...cloudRoutes.map((r) => r.updated_at),
         ...(cloudLists ? cloudLists.map((l) => l.updated_at) : []),
         ...(cloudSetters ? cloudSetters.map((s) => s.updated_at) : []),
+        ...(cloudUserRouteStates
+          ? cloudUserRouteStates.map((st) => st.updated_at)
+          : []),
       ],
       settings.lastSyncedAt ?? new Date().toISOString()
     );
 
-    if (nextCursor) {
+    if (nextCursor && syncGen === sessionGeneration) {
       await saveCloudSettingsPatch({ lastSyncedAt: nextCursor });
     }
 
@@ -536,13 +761,23 @@ async function performSync(forceFullPull = false): Promise<SyncResult> {
 }
 
 export function syncWithCloud(forceFullPull = false): Promise<SyncResult> {
-  if (activeSyncPromise) {
+  if (
+    activeSyncPromise &&
+    activeSyncGen === sessionGeneration &&
+    !forceFullPull
+  ) {
     return activeSyncPromise;
   }
-  activeSyncPromise = performSync(forceFullPull).finally(() => {
-    activeSyncPromise = null;
+
+  const gen = sessionGeneration;
+  const promise = performSync(forceFullPull).finally(() => {
+    if (activeSyncPromise === promise) {
+      activeSyncPromise = null;
+    }
   });
-  return activeSyncPromise;
+  activeSyncPromise = promise;
+  activeSyncGen = gen;
+  return promise;
 }
 
 export async function queueAndPushRouteUpsert(
@@ -620,6 +855,38 @@ export async function queueAndPushRouteProjectGrade(
       }),
     });
   }
+  return syncWithCloud(false);
+}
+
+export async function queueAndPushRouteState(
+  routeId: string
+): Promise<SyncResult> {
+  if (!isCloudConfigured()) {
+    return {
+      synced: false,
+      pushed: 0,
+      pulledRoutes: 0,
+      removedRoutes: 0,
+      pulledHolds: 0,
+      pendingCount: 0,
+    };
+  }
+  const settings = await getCloudSettings();
+  if (!settings.sessionToken.trim()) {
+    return {
+      synced: false,
+      pushed: 0,
+      pulledRoutes: 0,
+      removedRoutes: 0,
+      pulledHolds: 0,
+      pendingCount: await getSyncQueueCount(),
+    };
+  }
+  await enqueueSyncItem({
+    entityType: 'route_state',
+    entityId: routeId,
+    action: 'upsert',
+  });
   return syncWithCloud(false);
 }
 
@@ -747,8 +1014,11 @@ export async function publishAllLocalDataToCloud(): Promise<{
   }
 
   const settings = await getCloudSettings();
-  if (settings.role !== 'admin' || !settings.pin) {
-    throw new Error('Serve il PIN Admin per pubblicare muro, prese e giri locali.');
+  const token = settings.sessionToken.trim();
+  if (settings.role !== 'admin' || !token) {
+    throw new Error(
+      'Serve un account Admin per pubblicare muro, prese e giri locali.'
+    );
   }
 
   const [{ primary, secondary, left }, holds, routes, lists, setters] =
@@ -764,7 +1034,7 @@ export async function publishAllLocalDataToCloud(): Promise<{
   for (const w of [primary, secondary, left]) {
     if (!w) continue;
     const img = await readWallPhotoForCloud(w.imageUri);
-    await pushCloudWallUpsert(settings.pin, {
+    await pushCloudWallUpsert(token, {
       id: w.id,
       name: w.name,
       imageWidth: w.imageWidth,
@@ -776,19 +1046,19 @@ export async function publishAllLocalDataToCloud(): Promise<{
   }
 
   if (holds.length > 0) {
-    await pushCloudHoldsReplace(settings.pin, holds);
+    await pushCloudHoldsReplace(token, holds);
   }
 
   let routesPublished = 0;
   for (const r of routes) {
-    await pushCloudRouteUpsert(settings.pin, settings.deviceId, r);
+    await pushCloudRouteUpsert(token, settings.deviceId, r);
     routesPublished += 1;
   }
 
   let listsPublished = 0;
   for (const l of lists) {
     try {
-      await pushCloudListUpsert(settings.pin, l);
+      await pushCloudListUpsert(token, l);
       listsPublished += 1;
     } catch {
       // Graceful fallback if cloud_lists SQL migration is not applied yet
@@ -798,14 +1068,13 @@ export async function publishAllLocalDataToCloud(): Promise<{
 
   for (const s of setters) {
     try {
-      await pushCloudSetterUpsert(settings.pin, s);
+      await pushCloudSetterUpsert(token, s);
     } catch {
       // Graceful fallback if cloud_setters SQL migration is not applied yet
       break;
     }
   }
 
-  await registerCurrentMemberInCloud();
   await saveCloudSettingsPatch({ lastSyncedAt: new Date().toISOString() });
 
   return {

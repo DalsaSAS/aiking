@@ -12,27 +12,46 @@ import {
 
 describe('cloud permissions and sync cursor helpers', () => {
   it('allows full local access when cloud is not configured', () => {
-    const viewer = { role: 'viewer' as const, deviceId: 'dev-1' };
+    const viewer = { role: 'viewer' as const, deviceId: 'dev-1', userId: null };
     expect(canCreateRoute(viewer, false)).toBe(true);
-    expect(canModifyRoute({ ownerDeviceId: 'dev-2' }, viewer, false)).toBe(true);
+    expect(
+      canModifyRoute(
+        { ownerDeviceId: 'dev-2', ownerUserId: 'user-2' },
+        viewer,
+        false
+      )
+    ).toBe(true);
     expect(canManageWallAndHolds(viewer, false)).toBe(true);
     expect(canManageLists(viewer, false)).toBe(true);
   });
 
   it('enforces viewer / friend / admin permissions when cloud is active', () => {
-    const viewer = { role: 'viewer' as const, deviceId: 'dev-1' };
-    const friend = { role: 'friend' as const, deviceId: 'dev-1' };
-    const admin = { role: 'admin' as const, deviceId: 'dev-admin' };
+    const viewer = { role: 'viewer' as const, deviceId: 'dev-1', userId: null };
+    const friend = {
+      role: 'friend' as const,
+      deviceId: 'dev-1',
+      userId: 'user-1',
+    };
+    const admin = {
+      role: 'admin' as const,
+      deviceId: 'dev-admin',
+      userId: 'user-admin',
+    };
 
     expect(canCreateRoute(viewer, true)).toBe(false);
     expect(canCreateRoute(friend, true)).toBe(true);
     expect(canCreateRoute(admin, true)).toBe(true);
 
-    expect(canModifyRoute({ ownerDeviceId: 'dev-1' }, viewer, true)).toBe(false);
-    expect(canModifyRoute({ ownerDeviceId: 'dev-1' }, friend, true)).toBe(true);
-    expect(canModifyRoute({ ownerDeviceId: 'dev-2' }, friend, true)).toBe(false);
-    expect(canModifyRoute({ ownerDeviceId: undefined }, friend, true)).toBe(true);
-    expect(canModifyRoute({ ownerDeviceId: 'dev-2' }, admin, true)).toBe(true);
+    expect(
+      canModifyRoute(
+        { ownerDeviceId: 'dev-1', ownerUserId: 'user-1' },
+        viewer,
+        true
+      )
+    ).toBe(false);
+    expect(
+      canModifyRoute({ ownerDeviceId: 'dev-1' }, viewer, true)
+    ).toBe(false);
 
     expect(canManageWallAndHolds(viewer, true)).toBe(false);
     expect(canManageWallAndHolds(friend, true)).toBe(false);
@@ -41,6 +60,80 @@ describe('cloud permissions and sync cursor helpers', () => {
     expect(canManageLists(viewer, true)).toBe(false);
     expect(canManageLists(friend, true)).toBe(false);
     expect(canManageLists(admin, true)).toBe(true);
+  });
+
+  it('supports cross-device ownerUserId ownership, legacy ownerDeviceId fallback, and admin override', () => {
+    const friendOnPhone = {
+      role: 'friend' as const,
+      deviceId: 'dev-phone',
+      userId: 'user-1',
+    };
+    const friendOnTablet = {
+      role: 'friend' as const,
+      deviceId: 'dev-tablet',
+      userId: 'user-1',
+    };
+    const otherFriendSameDevice = {
+      role: 'friend' as const,
+      deviceId: 'dev-phone',
+      userId: 'user-2',
+    };
+    const friendWithoutUserId = {
+      role: 'friend' as const,
+      deviceId: 'dev-phone',
+      userId: null,
+    };
+    const admin = {
+      role: 'admin' as const,
+      deviceId: 'dev-admin',
+      userId: 'user-admin',
+    };
+
+    // Account-owned route: same user can edit/delete across devices
+    const userOwnedRoute = {
+      ownerDeviceId: 'dev-phone',
+      ownerUserId: 'user-1',
+    };
+    expect(canModifyRoute(userOwnedRoute, friendOnPhone, true)).toBe(true);
+    expect(canModifyRoute(userOwnedRoute, friendOnTablet, true)).toBe(true);
+
+    // Different user on the same physical device cannot edit another account's route
+    expect(canModifyRoute(userOwnedRoute, otherFriendSameDevice, true)).toBe(
+      false
+    );
+    expect(canModifyRoute(userOwnedRoute, friendWithoutUserId, true)).toBe(
+      false
+    );
+
+    // Legacy routes without ownerUserId fall back to ownerDeviceId
+    const legacyOwnDeviceRoute = {
+      ownerDeviceId: 'dev-phone',
+      ownerUserId: undefined,
+    };
+    const legacyOtherDeviceRoute = {
+      ownerDeviceId: 'dev-other',
+      ownerUserId: undefined,
+    };
+    const legacyUnownedRoute = {
+      ownerDeviceId: undefined,
+      ownerUserId: undefined,
+    };
+    expect(canModifyRoute(legacyOwnDeviceRoute, friendOnPhone, true)).toBe(
+      true
+    );
+    expect(canModifyRoute(legacyOwnDeviceRoute, friendOnTablet, true)).toBe(
+      false
+    );
+    expect(canModifyRoute(legacyOtherDeviceRoute, friendOnPhone, true)).toBe(
+      false
+    );
+    expect(canModifyRoute(legacyUnownedRoute, friendOnPhone, true)).toBe(true);
+
+    // Admin can always modify/delete any route regardless of ownerUserId or ownerDeviceId
+    expect(canModifyRoute(userOwnedRoute, admin, true)).toBe(true);
+    expect(canModifyRoute(legacyOwnDeviceRoute, admin, true)).toBe(true);
+    expect(canModifyRoute(legacyOtherDeviceRoute, admin, true)).toBe(true);
+    expect(canModifyRoute(legacyUnownedRoute, admin, true)).toBe(true);
   });
 
   it('controls project grading permissions for pure and partial projects', () => {

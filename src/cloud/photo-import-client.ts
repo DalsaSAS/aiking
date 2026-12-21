@@ -7,7 +7,7 @@ import type { PhotoRouteAnalysisPayload } from '@/utils/photo-route-import';
 const ANALYZE_TIMEOUT_MS = 75_000;
 
 export interface AnalyzeRoutePhotoInput {
-  pin: string;
+  sessionToken: string;
   paperPhotoUri: string;
   paperPhotoBase64?: string | null;
   paperPhotoMimeType?: string | null;
@@ -160,7 +160,7 @@ export async function analyzeRoutePhotoWithAi(
         Accept: 'application/json',
       },
       body: JSON.stringify({
-        pin: input.pin,
+        sessionToken: input.sessionToken,
         paperPhotoBase64: paperBase64,
         paperPhotoMimeType: paperMimeType,
         ...(referenceWallBase64

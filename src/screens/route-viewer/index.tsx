@@ -28,6 +28,7 @@ import {
 import {
   queueAndPushRouteDelete,
   queueAndPushRouteProjectGrade,
+  queueAndPushRouteState,
 } from '@/cloud/sync-service';
 import { AddToListModal } from '@/components/add-to-list-modal';
 import { RouteViewerSheet } from '@/components/route-viewer-sheet';
@@ -416,6 +417,7 @@ export function RouteViewerScreen() {
           item.id === targetId ? { ...item, isCompleted: persisted } : item
         )
       );
+      void queueAndPushRouteState(targetId);
     } catch (error) {
       console.error('Errore aggiornamento stato completato:', error);
       setRoute((prev) =>
@@ -467,6 +469,7 @@ export function RouteViewerScreen() {
           item.id === targetId ? { ...item, isFavorite: persisted } : item
         )
       );
+      void queueAndPushRouteState(targetId);
     } catch (error) {
       console.error('Errore aggiornamento stato preferito:', error);
       setRoute((prev) =>
@@ -695,13 +698,17 @@ export function RouteViewerScreen() {
     if (!route) {
       return;
     }
-    const settings = cloudSettings ?? { role: 'viewer' as const, deviceId: '' };
+    const settings = cloudSettings ?? {
+      role: 'viewer' as const,
+      deviceId: '',
+      userId: null,
+    };
     if (!canModifyRoute(route, settings, isCloudConfigured())) {
       Alert.alert(
         'Non autorizzato',
         settings.role === 'viewer'
-          ? 'Inserisci il PIN del gruppo in Muro & Backup per modificare i tuoi tracciati.'
-          : 'Puoi modificare solo i tracciati creati da questo telefono (o con PIN Admin).'
+          ? 'Accedi o registrati nella tab Home per modificare i tuoi tracciati.'
+          : 'Puoi modificare solo i tracciati creati dal tuo account (o da Admin).'
       );
       return;
     }
@@ -820,13 +827,17 @@ export function RouteViewerScreen() {
     if (!route) {
       return;
     }
-    const settings = cloudSettings ?? { role: 'viewer' as const, deviceId: '' };
+    const settings = cloudSettings ?? {
+      role: 'viewer' as const,
+      deviceId: '',
+      userId: null,
+    };
     if (!canModifyRoute(route, settings, isCloudConfigured())) {
       Alert.alert(
         'Non autorizzato',
         settings.role === 'viewer'
-          ? 'Inserisci il PIN del gruppo in Muro & Backup per eliminare i tuoi tracciati.'
-          : 'Puoi eliminare solo i tracciati creati da questo telefono (o con PIN Admin).'
+          ? 'Accedi o registrati nella tab Home per eliminare i tuoi tracciati.'
+          : 'Puoi eliminare solo i tracciati creati dal tuo account (o da Admin).'
       );
       return;
     }

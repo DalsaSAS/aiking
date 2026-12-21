@@ -13,7 +13,11 @@ import * as Haptics from 'expo-haptics';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { isCloudConfigured } from '@/cloud/config';
 import { canModifyRoute } from '@/cloud/permissions';
-import { queueAndPushRouteDelete, syncWithCloud } from '@/cloud/sync-service';
+import {
+  queueAndPushRouteDelete,
+  queueAndPushRouteState,
+  syncWithCloud,
+} from '@/cloud/sync-service';
 import { RouteCard } from '@/components/route-card';
 import {
   deleteRoute,
@@ -154,13 +158,13 @@ export function HomeCollectionScreen() {
     return modeRoutes.filter((route) => route.type === typeFilter);
   }, [modeRoutes, typeFilter]);
 
-  const promptNeedPin = useCallback(
+  const promptNeedAuth = useCallback(
     (message: string) => {
-      Alert.alert('PIN richiesto', message, [
+      Alert.alert('Accesso richiesto', message, [
         { text: 'Annulla', style: 'cancel' },
         {
-          text: 'Vai a Muro',
-          onPress: () => router.navigate('/(tabs)/wall'),
+          text: 'Vai alla Home',
+          onPress: () => router.navigate('/'),
         },
       ]);
     },
@@ -180,18 +184,22 @@ export function HomeCollectionScreen() {
   const handleEditRoute = useCallback(
     (id: string) => {
       const target = allRoutes.find((r) => r.id === id);
-      const settings = cloudSettings ?? { role: 'viewer' as const, deviceId: '' };
+      const settings = cloudSettings ?? {
+        role: 'viewer' as const,
+        deviceId: '',
+        userId: null,
+      };
       if (target && !canModifyRoute(target, settings, isCloudConfigured())) {
-        promptNeedPin(
+        promptNeedAuth(
           settings.role === 'viewer'
-            ? 'Inserisci il PIN del gruppo in Muro & Backup per modificare i tuoi tracciati.'
-            : 'Puoi modificare solo i tracciati creati da questo telefono (o con PIN Admin).'
+            ? 'Accedi o registrati nella tab Home per modificare i tuoi tracciati.'
+            : 'Puoi modificare solo i tracciati creati dal tuo account (o da Admin).'
         );
         return;
       }
       router.push({ pathname: '/route-editor', params: { id } });
     },
-    [allRoutes, cloudSettings, promptNeedPin, router]
+    [allRoutes, cloudSettings, promptNeedAuth, router]
   );
 
   const handleShareJson = useCallback(
@@ -218,12 +226,16 @@ export function HomeCollectionScreen() {
   const handleDeleteRoute = useCallback(
     (id: string) => {
       const target = allRoutes.find((r) => r.id === id);
-      const settings = cloudSettings ?? { role: 'viewer' as const, deviceId: '' };
+      const settings = cloudSettings ?? {
+        role: 'viewer' as const,
+        deviceId: '',
+        userId: null,
+      };
       if (target && !canModifyRoute(target, settings, isCloudConfigured())) {
-        promptNeedPin(
+        promptNeedAuth(
           settings.role === 'viewer'
-            ? 'Inserisci il PIN del gruppo in Muro & Backup per eliminare i tuoi tracciati.'
-            : 'Puoi eliminare solo i tracciati creati da questo telefono (o con PIN Admin).'
+            ? 'Accedi o registrati nella tab Home per eliminare i tuoi tracciati.'
+            : 'Puoi eliminare solo i tracciati creati dal tuo account (o da Admin).'
         );
         return;
       }
@@ -255,7 +267,7 @@ export function HomeCollectionScreen() {
         ]
       );
     },
-    [allRoutes, cloudSettings, loadData, promptNeedPin]
+    [allRoutes, cloudSettings, loadData, promptNeedAuth]
   );
 
   const handleToggleCompleted = useCallback(
@@ -276,6 +288,7 @@ export function HomeCollectionScreen() {
               route.id === id ? { ...route, isCompleted: persisted } : route
             )
           );
+          void queueAndPushRouteState(id);
         } catch (error) {
           console.error('Errore aggiornamento stato chiusura:', error);
           await loadData(false);
@@ -301,6 +314,7 @@ export function HomeCollectionScreen() {
               route.id === id ? { ...route, isFavorite: persisted } : route
             )
           );
+          void queueAndPushRouteState(id);
         } catch (error) {
           console.error('Errore aggiornamento preferito:', error);
           await loadData(false);
@@ -367,7 +381,7 @@ export function HomeCollectionScreen() {
   const emptySubtitleText = isFilteredTypeEmpty
     ? 'Cambia filtro sopra per visualizzare gli altri tracciati presenti in questa raccolta.'
     : isMissingSetterForMine
-      ? 'Accedi dalla schermata Home (o imposta il tuo nome tracciatore in Muro) per vedere i boulder e i giri con il tuo tag tracciatore.'
+      ? 'Accedi o registrati nella tab Home per vedere i boulder e i giri con il tuo nome tracciatore.'
       : mode === 'mine' && mySetterName
         ? `I boulder e i giri con tag tracciatore "${mySetterName}" appariranno qui.`
         : meta.emptySubtitle;

@@ -50,6 +50,7 @@ export interface CloudRouteRow {
   notes: string | null;
   steps_json: RouteStep[];
   owner_device_id: string | null;
+  owner_user_id: string | null;
   created_at: string;
   updated_at: string;
   deleted_at: string | null;
@@ -64,11 +65,27 @@ export interface CloudListRow {
   deleted_at: string | null;
 }
 
-export interface CloudMemberRow {
-  device_id: string;
-  display_name: string;
+export interface CloudUserInfo {
+  id: string;
+  username: string;
   role: Exclude<CloudRole, 'viewer'>;
+  createdAt: string;
+  lastSeenAt: string;
+}
+
+export interface CloudUserRow {
+  id: string;
+  username: string;
+  role: Exclude<CloudRole, 'viewer'>;
+  created_at: string;
   last_seen_at: string;
+}
+
+export interface CloudUserRouteStateRow {
+  route_id: string;
+  is_completed: boolean;
+  is_favorite: boolean;
+  updated_at: string;
 }
 
 export interface CloudSetterRow {
@@ -135,14 +152,23 @@ async function fetchJson<T>(
     if (!response.ok) {
       const errObj =
         parsed && typeof parsed === 'object'
-          ? (parsed as { message?: string; hint?: string; details?: string })
+          ? (parsed as {
+              code?: string;
+              message?: string;
+              hint?: string;
+              details?: string;
+            })
           : null;
       const detail =
         errObj?.message ??
         (typeof parsed === 'string' && parsed.trim().length > 0
           ? parsed
           : `HTTP ${response.status}`);
-      throw new Error(detail);
+      const error = new Error(detail) as Error & { code?: string };
+      if (typeof errObj?.code === 'string') {
+        error.code = errObj.code;
+      }
+      throw error;
     }
 
     return parsed as T;
@@ -156,18 +182,186 @@ async function fetchJson<T>(
   }
 }
 
-export async function verifyCloudPin(
-  pin: string
-): Promise<CloudRole | 'invalid'> {
-  const result = await fetchJson<string>('/rest/v1/rpc/verify_pin', {
-    method: 'POST',
-    body: JSON.stringify({ p_pin: pin }),
-  });
+export async function registerCloudUser(
+  username: string,
+  password: string,
+  deviceId: string
+): Promise<{ token: string; user: CloudUserInfo }> {
+  return fetchJson<{ token: string; user: CloudUserInfo }>(
+    '/rest/v1/rpc/register_user',
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        p_username: username,
+        p_password: password,
+        p_device_id: deviceId,
+      }),
+    }
+  );
+}
 
-  if (result === 'admin' || result === 'friend') {
-    return result;
-  }
-  return 'invalid';
+export async function loginCloudUser(
+  username: string,
+  password: string,
+  deviceId: string
+): Promise<{ token: string; user: CloudUserInfo }> {
+  return fetchJson<{ token: string; user: CloudUserInfo }>(
+    '/rest/v1/rpc/login_user',
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        p_username: username,
+        p_password: password,
+        p_device_id: deviceId,
+      }),
+    }
+  );
+}
+
+export async function logoutCloudUser(token: string): Promise<{ ok: boolean }> {
+  return fetchJson<{ ok: boolean }>('/rest/v1/rpc/logout_user', {
+    method: 'POST',
+    body: JSON.stringify({ p_token: token }),
+  });
+}
+
+export async function verifyCloudSession(
+  token: string
+): Promise<{ valid: boolean; user: CloudUserInfo | null }> {
+  return fetchJson<{ valid: boolean; user: CloudUserInfo | null }>(
+    '/rest/v1/rpc/verify_session',
+    {
+      method: 'POST',
+      body: JSON.stringify({ p_token: token }),
+    }
+  );
+}
+
+export async function fetchCloudUsers(): Promise<CloudUserRow[]> {
+  const rows = await fetchJson<CloudUserRow[] | null>(
+    '/rest/v1/rpc/list_cloud_users',
+    {
+      method: 'POST',
+      body: JSON.stringify({}),
+    }
+  );
+  return Array.isArray(rows) ? rows : [];
+}
+
+export async function fetchCloudUserRouteStates(
+  token: string,
+  since?: string | null
+): Promise<CloudUserRouteStateRow[]> {
+  const rows = await fetchJson<CloudUserRouteStateRow[] | null>(
+    '/rest/v1/rpc/fetch_user_route_states',
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        p_token: token,
+        p_since: since ?? null,
+      }),
+    }
+  );
+  return Array.isArray(rows) ? rows : [];
+}
+
+export async function pushCloudUserRouteState(
+  token: string,
+  routeId: string,
+  isCompleted: boolean,
+  isFavorite: boolean
+): Promise<{
+  routeId: string;
+  isCompleted: boolean;
+  isFavorite: boolean;
+  updatedAt: string;
+}> {
+  return fetchJson<{
+    routeId: string;
+    isCompleted: boolean;
+    isFavorite: boolean;
+    updatedAt: string;
+  }>('/rest/v1/rpc/upsert_user_route_state', {
+    method: 'POST',
+    body: JSON.stringify({
+      p_token: token,
+      p_route_id: routeId,
+      p_is_completed: isCompleted,
+      p_is_favorite: isFavorite,
+    }),
+  });
+}
+
+export async function mergeCloudUserRouteStates(
+  token: string,
+  states: ReadonlyArray<{
+    routeId: string;
+    isCompleted: boolean;
+    isFavorite: boolean;
+  }>
+): Promise<{ merged: number }> {
+  return fetchJson<{ merged: number }>(
+    '/rest/v1/rpc/merge_user_route_states',
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        p_token: token,
+        p_states: states,
+      }),
+    }
+  );
+}
+
+export async function adminResetCloudUserPassword(
+  token: string,
+  targetUserId: string,
+  newPassword: string
+): Promise<{ ok: boolean }> {
+  return fetchJson<{ ok: boolean }>(
+    '/rest/v1/rpc/admin_reset_user_password',
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        p_token: token,
+        p_target_user_id: targetUserId,
+        p_new_password: newPassword,
+      }),
+    }
+  );
+}
+
+export async function adminSetCloudUserRole(
+  token: string,
+  targetUserId: string,
+  role: Exclude<CloudRole, 'viewer'>
+): Promise<{ id: string; role: Exclude<CloudRole, 'viewer'> }> {
+  return fetchJson<{ id: string; role: Exclude<CloudRole, 'viewer'> }>(
+    '/rest/v1/rpc/admin_set_user_role',
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        p_token: token,
+        p_target_user_id: targetUserId,
+        p_role: role,
+      }),
+    }
+  );
+}
+
+export async function adminDeleteCloudUser(
+  token: string,
+  targetUserId: string
+): Promise<{ id: string; deleted: boolean }> {
+  return fetchJson<{ id: string; deleted: boolean }>(
+    '/rest/v1/rpc/admin_delete_user',
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        p_token: token,
+        p_target_user_id: targetUserId,
+      }),
+    }
+  );
 }
 
 export async function fetchCloudWalls(
@@ -210,23 +404,29 @@ export async function fetchCloudRoutes(
     ? `&updated_at=gt.${encodeURIComponent(since)}`
     : '';
   return fetchJson<CloudRouteRow[]>(
-    `/rest/v1/cloud_routes?select=id,type,name,grade_font,secondary_grade_font,foot_rule,setter_name,notes,steps_json,owner_device_id,created_at,updated_at,deleted_at&order=created_at.desc${filter}`
+    `/rest/v1/cloud_routes?select=id,type,name,grade_font,secondary_grade_font,foot_rule,setter_name,notes,steps_json,owner_device_id,owner_user_id,created_at,updated_at,deleted_at&order=created_at.desc${filter}`
   );
 }
 
 export async function pushCloudRouteUpsert(
-  pin: string,
+  token: string,
   deviceId: string,
   route: RouteWithSteps
-): Promise<{ id: string; ownerDeviceId: string | null; updatedAt: string }> {
+): Promise<{
+  id: string;
+  ownerDeviceId: string | null;
+  ownerUserId: string | null;
+  updatedAt: string;
+}> {
   return fetchJson<{
     id: string;
     ownerDeviceId: string | null;
+    ownerUserId: string | null;
     updatedAt: string;
   }>('/rest/v1/rpc/upsert_cloud_route', {
     method: 'POST',
     body: JSON.stringify({
-      p_pin: pin,
+      p_token: token,
       p_device_id: deviceId,
       p_route: route,
     }),
@@ -234,7 +434,7 @@ export async function pushCloudRouteUpsert(
 }
 
 export async function pushCloudRouteDelete(
-  pin: string,
+  token: string,
   deviceId: string,
   routeId: string
 ): Promise<{ id: string; deletedAt: string }> {
@@ -243,7 +443,7 @@ export async function pushCloudRouteDelete(
     {
       method: 'POST',
       body: JSON.stringify({
-        p_pin: pin,
+        p_token: token,
         p_device_id: deviceId,
         p_route_id: routeId,
       }),
@@ -252,7 +452,7 @@ export async function pushCloudRouteDelete(
 }
 
 export async function pushCloudProjectGrade(
-  pin: string,
+  token: string,
   routeId: string,
   gradeFont: FontGrade,
   secondaryGradeFont?: FontGrade
@@ -270,7 +470,7 @@ export async function pushCloudProjectGrade(
   }>('/rest/v1/rpc/grade_cloud_project', {
     method: 'POST',
     body: JSON.stringify({
-      p_pin: pin,
+      p_token: token,
       p_route_id: routeId,
       p_grade_font: gradeFont,
       p_secondary_grade_font: secondaryGradeFont ?? null,
@@ -279,7 +479,7 @@ export async function pushCloudProjectGrade(
 }
 
 export async function pushCloudWallUpsert(
-  pin: string,
+  token: string,
   payload: {
     id: number;
     name: string;
@@ -294,7 +494,7 @@ export async function pushCloudWallUpsert(
     {
       method: 'POST',
       body: JSON.stringify({
-        p_pin: pin,
+        p_token: token,
         p_id: payload.id,
         p_name: payload.name,
         p_image_width: payload.imageWidth,
@@ -308,19 +508,19 @@ export async function pushCloudWallUpsert(
 }
 
 export async function pushCloudSecondaryWallDelete(
-  pin: string
+  token: string
 ): Promise<{ id: number; deletedAt: string }> {
   return fetchJson<{ id: number; deletedAt: string }>(
     '/rest/v1/rpc/delete_cloud_secondary_wall',
     {
       method: 'POST',
-      body: JSON.stringify({ p_pin: pin }),
+      body: JSON.stringify({ p_token: token }),
     }
   );
 }
 
 export async function pushCloudHoldsReplace(
-  pin: string,
+  token: string,
   holds: readonly Hold[]
 ): Promise<{ count: number; updatedAt: string }> {
   return fetchJson<{ count: number; updatedAt: string }>(
@@ -328,7 +528,7 @@ export async function pushCloudHoldsReplace(
     {
       method: 'POST',
       body: JSON.stringify({
-        p_pin: pin,
+        p_token: token,
         p_holds: holds,
       }),
     },
@@ -348,7 +548,7 @@ export async function fetchCloudLists(
 }
 
 export async function pushCloudListUpsert(
-  pin: string,
+  token: string,
   list: RouteList
 ): Promise<{ id: string; updatedAt: string }> {
   return fetchJson<{ id: string; updatedAt: string }>(
@@ -356,7 +556,7 @@ export async function pushCloudListUpsert(
     {
       method: 'POST',
       body: JSON.stringify({
-        p_pin: pin,
+        p_token: token,
         p_list: list,
       }),
     }
@@ -364,7 +564,7 @@ export async function pushCloudListUpsert(
 }
 
 export async function pushCloudListDelete(
-  pin: string,
+  token: string,
   listId: string
 ): Promise<{ id: string; deletedAt: string }> {
   return fetchJson<{ id: string; deletedAt: string }>(
@@ -372,42 +572,11 @@ export async function pushCloudListDelete(
     {
       method: 'POST',
       body: JSON.stringify({
-        p_pin: pin,
+        p_token: token,
         p_list_id: listId,
       }),
     }
   );
-}
-
-export async function fetchCloudMembers(): Promise<CloudMemberRow[]> {
-  return fetchJson<CloudMemberRow[]>(
-    '/rest/v1/cloud_members?select=device_id,display_name,role,last_seen_at&order=last_seen_at.desc'
-  );
-}
-
-export async function pushCloudMemberRegister(
-  pin: string,
-  deviceId: string,
-  displayName: string
-): Promise<{
-  deviceId: string;
-  displayName: string;
-  role: Exclude<CloudRole, 'viewer'>;
-  lastSeenAt: string;
-}> {
-  return fetchJson<{
-    deviceId: string;
-    displayName: string;
-    role: Exclude<CloudRole, 'viewer'>;
-    lastSeenAt: string;
-  }>('/rest/v1/rpc/register_cloud_member', {
-    method: 'POST',
-    body: JSON.stringify({
-      p_pin: pin,
-      p_device_id: deviceId,
-      p_display_name: displayName,
-    }),
-  });
 }
 
 export async function fetchCloudSetters(
@@ -422,7 +591,7 @@ export async function fetchCloudSetters(
 }
 
 export async function pushCloudSetterUpsert(
-  pin: string,
+  token: string,
   setter: CloudSetter
 ): Promise<{ id: string; updatedAt: string }> {
   return fetchJson<{ id: string; updatedAt: string }>(
@@ -430,7 +599,7 @@ export async function pushCloudSetterUpsert(
     {
       method: 'POST',
       body: JSON.stringify({
-        p_pin: pin,
+        p_token: token,
         p_setter: setter,
       }),
     }
@@ -438,7 +607,7 @@ export async function pushCloudSetterUpsert(
 }
 
 export async function pushCloudSetterDelete(
-  pin: string,
+  token: string,
   setterId: string
 ): Promise<{ id: string; deletedAt: string }> {
   return fetchJson<{ id: string; deletedAt: string }>(
@@ -446,7 +615,7 @@ export async function pushCloudSetterDelete(
     {
       method: 'POST',
       body: JSON.stringify({
-        p_pin: pin,
+        p_token: token,
         p_setter_id: setterId,
       }),
     }

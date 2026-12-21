@@ -165,7 +165,7 @@ Your task:
 Return ONLY valid JSON matching the schema.`;
 
 interface AnalyzeRequestBody {
-  pin?: unknown;
+  sessionToken?: unknown;
   paperPhotoBase64?: unknown;
   paperPhotoMimeType?: unknown;
   referenceWallBase64?: unknown;
@@ -199,8 +199,8 @@ function sanitizeMimeType(value: unknown): string {
   return 'image/jpeg';
 }
 
-async function verifyPinWithSupabase(
-  pin: string
+async function verifySessionWithSupabase(
+  sessionToken: string
 ): Promise<'admin' | 'friend' | 'invalid'> {
   const baseUrl = SUPABASE_URL.trim().replace(/\/+$/, '');
   const key = SUPABASE_ANON_KEY.trim();
@@ -213,19 +213,25 @@ async function verifyPinWithSupabase(
     headers.Authorization = `Bearer ${key}`;
   }
 
-  const res = await fetch(`${baseUrl}/rest/v1/rpc/verify_pin`, {
+  const res = await fetch(`${baseUrl}/rest/v1/rpc/verify_session`, {
     method: 'POST',
     headers,
-    body: JSON.stringify({ p_pin: pin }),
+    body: JSON.stringify({ p_token: sessionToken }),
   });
 
   if (!res.ok) {
-    throw new Error(`Verifica PIN Supabase fallita (HTTP ${res.status}).`);
+    throw new Error(`Verifica sessione Supabase fallita (HTTP ${res.status}).`);
   }
 
-  const role = await res.json();
-  if (role === 'admin' || role === 'friend') {
-    return role;
+  const data = (await res.json()) as {
+    valid?: unknown;
+    user?: { role?: unknown } | null;
+  } | null;
+  if (
+    data?.valid === true &&
+    (data.user?.role === 'admin' || data.user?.role === 'friend')
+  ) {
+    return data.user.role;
   }
   return 'invalid';
 }
@@ -300,23 +306,24 @@ export async function POST(request: Request): Promise<Response> {
       return jsonResponse({ error: 'Richiesta JSON non valida.' }, 400);
     }
 
-    const pin = typeof body.pin === 'string' ? body.pin.trim() : '';
-    if (!pin) {
+    const sessionToken =
+      typeof body.sessionToken === 'string' ? body.sessionToken.trim() : '';
+    if (!sessionToken) {
       return jsonResponse(
         {
           error:
-            'Codice Amico o Admin mancante. Sblocca prima il Cloud Condiviso nella tab Muro.',
+            'Accesso richiesto. Accedi o registrati nella tab Home per usare questa funzione.',
         },
         403
       );
     }
 
-    const role = await verifyPinWithSupabase(pin);
+    const role = await verifySessionWithSupabase(sessionToken);
     if (role !== 'friend' && role !== 'admin') {
       return jsonResponse(
         {
           error:
-            'Codice non valido. Questa funzione richiede un Codice Amico o Admin.',
+            'Accesso richiesto. Accedi o registrati nella tab Home per usare questa funzione.',
         },
         403
       );

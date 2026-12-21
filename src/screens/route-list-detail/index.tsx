@@ -26,6 +26,7 @@ import {
   queueAndPushListDelete,
   queueAndPushListUpsert,
   queueAndPushRouteDelete,
+  queueAndPushRouteState,
   syncWithCloud,
 } from '@/cloud/sync-service';
 import { RouteCard } from '@/components/route-card';
@@ -170,13 +171,13 @@ export function RouteListDetailScreen() {
     return orderedRoutes.filter((r) => r.type === typeFilter);
   }, [orderedRoutes, typeFilter]);
 
-  const promptNeedPin = useCallback(
+  const promptNeedAuth = useCallback(
     (message: string) => {
-      Alert.alert('PIN richiesto', message, [
+      Alert.alert('Accesso richiesto', message, [
         { text: 'Annulla', style: 'cancel' },
         {
-          text: 'Vai a Muro',
-          onPress: () => router.navigate('/(tabs)/wall'),
+          text: 'Vai alla Home',
+          onPress: () => router.navigate('/'),
         },
       ]);
     },
@@ -201,6 +202,7 @@ export function RouteListDetailScreen() {
               route.id === id ? { ...route, isCompleted: persisted } : route
             )
           );
+          void queueAndPushRouteState(id);
         } catch (error) {
           console.error('Errore aggiornamento stato chiusura:', error);
           await loadData(false);
@@ -228,6 +230,7 @@ export function RouteListDetailScreen() {
               route.id === id ? { ...route, isFavorite: persisted } : route
             )
           );
+          void queueAndPushRouteState(id);
         } catch (error) {
           console.error('Errore aggiornamento preferito:', error);
           await loadData(false);
@@ -243,18 +246,19 @@ export function RouteListDetailScreen() {
       const settings = cloudSettings ?? {
         role: 'viewer' as const,
         deviceId: '',
+        userId: null,
       };
       if (target && !canModifyRoute(target, settings, isCloudConfigured())) {
-        promptNeedPin(
+        promptNeedAuth(
           settings.role === 'viewer'
-            ? 'Inserisci il PIN del gruppo in Muro & Backup per modificare i tuoi tracciati.'
-            : 'Puoi modificare solo i tracciati creati da questo telefono (o con PIN Admin).'
+            ? 'Accedi o registrati nella tab Home per modificare i tuoi tracciati.'
+            : 'Puoi modificare solo i tracciati creati dal tuo account (o da Admin).'
         );
         return;
       }
       router.push({ pathname: '/route-editor', params: { id } });
     },
-    [cloudSettings, promptNeedPin, router, routesById]
+    [cloudSettings, promptNeedAuth, router, routesById]
   );
 
   const handleShareJson = useCallback(
@@ -284,12 +288,13 @@ export function RouteListDetailScreen() {
       const settings = cloudSettings ?? {
         role: 'viewer' as const,
         deviceId: '',
+        userId: null,
       };
       if (target && !canModifyRoute(target, settings, isCloudConfigured())) {
-        promptNeedPin(
+        promptNeedAuth(
           settings.role === 'viewer'
-            ? 'Inserisci il PIN del gruppo in Muro & Backup per eliminare i tuoi tracciati.'
-            : 'Puoi eliminare solo i tracciati creati da questo telefono (o con PIN Admin).'
+            ? 'Accedi o registrati nella tab Home per eliminare i tuoi tracciati.'
+            : 'Puoi eliminare solo i tracciati creati dal tuo account (o da Admin).'
         );
         return;
       }
@@ -321,7 +326,7 @@ export function RouteListDetailScreen() {
         ]
       );
     },
-    [cloudSettings, loadData, promptNeedPin, routesById]
+    [cloudSettings, loadData, promptNeedAuth, routesById]
   );
 
   const handleRemoveFromList = useCallback(

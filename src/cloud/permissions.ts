@@ -17,8 +17,8 @@ export function canCreateRoute(
 }
 
 export function canModifyRoute(
-  route: Pick<Route, 'ownerDeviceId'>,
-  settings: Pick<CloudSettings, 'role' | 'deviceId'>,
+  route: Pick<Route, 'ownerDeviceId' | 'ownerUserId'>,
+  settings: Pick<CloudSettings, 'role' | 'deviceId' | 'userId'>,
   cloudEnabled: boolean
 ): boolean {
   if (!cloudEnabled) {
@@ -29,6 +29,9 @@ export function canModifyRoute(
   }
   if (settings.role !== 'friend') {
     return false;
+  }
+  if (route.ownerUserId) {
+    return Boolean(settings.userId && route.ownerUserId === settings.userId);
   }
   if (!route.ownerDeviceId) {
     return true;

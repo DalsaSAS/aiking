@@ -1,24 +1,23 @@
 import * as Haptics from 'expo-haptics';
-import React, { useEffect, useState } from 'react';
+import { useRouter } from 'expo-router';
+import React, { useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  Platform,
   Pressable,
   StyleSheet,
   Text,
-  TextInput,
   View,
 } from 'react-native';
 
 import { isCloudConfigured } from '@/cloud/config';
 import { CLOUD_ROLE_LABELS } from '@/cloud/permissions';
 import {
-  authenticateCloudPin,
+  logoutCloudAccount,
   publishAllLocalDataToCloud,
-  registerCurrentMemberInCloud,
   syncWithCloud,
 } from '@/cloud/sync-service';
-import { saveCloudSettingsPatch } from '@/db/repository';
 import { useThemeColors } from '@/theme';
 import type { CloudSettings } from '@/types/climbing';
 
@@ -27,6 +26,7 @@ export interface CloudSyncCardProps {
   pendingCount: number;
   disabled?: boolean;
   onSettingsUpdated: () => Promise<void>;
+  onPressLogin?: () => void;
 }
 
 const ACCENT_EMERALD = '#10B981';
@@ -53,20 +53,14 @@ export function CloudSyncCard({
   pendingCount,
   disabled = false,
   onSettingsUpdated,
+  onPressLogin,
 }: CloudSyncCardProps) {
   const colors = useThemeColors();
   const isLight = colors.scheme === 'light';
+  const router = useRouter();
   const cloudEnabled = isCloudConfigured();
 
-  const [setterDraft, setSetterDraft] = useState(
-    settings?.defaultSetterName ?? ''
-  );
-  const [pinDraft, setPinDraft] = useState('');
   const [busyAction, setBusyAction] = useState<string | null>(null);
-
-  useEffect(() => {
-    setSetterDraft(settings?.defaultSetterName ?? '');
-  }, [settings?.defaultSetterName]);
 
   const role = settings?.role ?? 'viewer';
   const roleColor =
@@ -76,78 +70,55 @@ export function CloudSyncCard({
         ? ACCENT_EMERALD
         : colors.mutedText;
   const isBusy = disabled || busyAction !== null;
+  const activeUsername =
+    settings?.username?.trim() ||
+    settings?.defaultSetterName?.trim() ||
+    (role === 'admin' ? 'Admin' : 'Amico');
 
-  const handleSaveDefaultSetter = async () => {
-    const trimmed = setterDraft.trim();
-    if (trimmed === (settings?.defaultSetterName ?? '')) {
-      return;
-    }
+  const performLogout = async () => {
+    setBusyAction('Disconnessione...');
     try {
-      await saveCloudSettingsPatch({ defaultSetterName: trimmed });
-      void registerCurrentMemberInCloud();
+      await logoutCloudAccount();
       await Haptics.selectionAsync();
       await onSettingsUpdated();
     } catch (error) {
       const msg =
-        error instanceof Error ? error.message : 'Errore salvataggio nome.';
+        error instanceof Error
+          ? error.message
+          : 'Impossibile uscire dall’account.';
       Alert.alert('Errore', msg);
-    }
-  };
-
-  const handleVerifyPin = async () => {
-    const trimmed = pinDraft.trim();
-    if (!trimmed) {
-      Alert.alert('PIN mancante', 'Inserisci il PIN del gruppo o il PIN Admin.');
-      return;
-    }
-    setBusyAction('Verifica PIN...');
-    try {
-      const outcome = await authenticateCloudPin(trimmed);
-      if (!outcome.valid) {
-        await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
-        Alert.alert(
-          'PIN non valido',
-          'Controlla il codice inserito e riprova.'
-        );
-        return;
-      }
-      setPinDraft('');
-      void registerCurrentMemberInCloud();
-      await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      await syncWithCloud(false);
-      await onSettingsUpdated();
-      Alert.alert(
-        'Accesso aggiornato',
-        `Modalità attiva: ${CLOUD_ROLE_LABELS[outcome.role]}.`
-      );
-    } catch (error) {
-      const msg =
-        error instanceof Error ? error.message : 'Impossibile verificare il PIN.';
-      Alert.alert('Errore Cloud', msg);
     } finally {
       setBusyAction(null);
     }
   };
 
-  const handleClearPin = () => {
-    Alert.alert(
-      'Torna a Sola lettura',
-      'Vuoi rimuovere il PIN salvato su questo dispositivo?',
-      [
-        { text: 'Annulla', style: 'cancel' },
-        {
-          text: 'Rimuovi PIN',
-          style: 'destructive',
-          onPress: () => {
-            void (async () => {
-              await authenticateCloudPin('');
-              await Haptics.selectionAsync();
-              await onSettingsUpdated();
-            })();
-          },
+  const handleLogout = () => {
+    const message = 'Vuoi uscire dal tuo account su questo dispositivo?';
+    if (Platform.OS === 'web') {
+      if (typeof window === 'undefined' || window.confirm(message)) {
+        void performLogout();
+      }
+      return;
+    }
+    Alert.alert('Esci dall’account', message, [
+      { text: 'Annulla', style: 'cancel' },
+      {
+        text: 'Esci',
+        style: 'destructive',
+        onPress: () => {
+          void performLogout();
         },
-      ]
-    );
+      },
+    ]);
+  };
+
+  const handleGoToLogin = () => {
+    void Haptics.selectionAsync();
+    if (onPressLogin) {
+      onPressLogin();
+      return;
+    }
+    router.navigate('/');
   };
 
   const handleSyncNow = async () => {
@@ -173,41 +144,45 @@ export function CloudSyncCard({
     }
   };
 
+  const performPublishLocal = async () => {
+    setBusyAction('Pubblicazione su Supabase...');
+    try {
+      const res = await publishAllLocalDataToCloud();
+      await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      await onSettingsUpdated();
+      Alert.alert(
+        'Pubblicazione completata',
+        `Caricati ${res.wallsPublished} muri, ${res.holdsPublished} prese e ${res.routesPublished} tracciati sul Cloud!`
+      );
+    } catch (error) {
+      const msg =
+        error instanceof Error
+          ? error.message
+          : 'Errore pubblicazione Cloud.';
+      Alert.alert('Errore pubblicazione', msg);
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
   const handlePublishLocal = () => {
-    Alert.alert(
-      'Pubblica dati locali sul Cloud',
-      'Caricherà muro, prese mappate e tutti i giri/boulder presenti su questo iPhone nel database Supabase condiviso. Continuare?',
-      [
-        { text: 'Annulla', style: 'cancel' },
-        {
-          text: 'Pubblica tutto',
-          onPress: () => {
-            void (async () => {
-              setBusyAction('Pubblicazione su Supabase...');
-              try {
-                const res = await publishAllLocalDataToCloud();
-                await Haptics.notificationAsync(
-                  Haptics.NotificationFeedbackType.Success
-                );
-                await onSettingsUpdated();
-                Alert.alert(
-                  'Pubblicazione completata',
-                  `Caricati ${res.wallsPublished} muri, ${res.holdsPublished} prese e ${res.routesPublished} tracciati sul Cloud!`
-                );
-              } catch (error) {
-                const msg =
-                  error instanceof Error
-                    ? error.message
-                    : 'Errore pubblicazione Cloud.';
-                Alert.alert('Errore pubblicazione', msg);
-              } finally {
-                setBusyAction(null);
-              }
-            })();
-          },
+    const message =
+      'Caricherà muro, prese mappate e tutti i giri/boulder presenti su questo dispositivo nel database Supabase condiviso. Continuare?';
+    if (Platform.OS === 'web') {
+      if (typeof window === 'undefined' || window.confirm(message)) {
+        void performPublishLocal();
+      }
+      return;
+    }
+    Alert.alert('Pubblica dati locali sul Cloud', message, [
+      { text: 'Annulla', style: 'cancel' },
+      {
+        text: 'Pubblica tutto',
+        onPress: () => {
+          void performPublishLocal();
         },
-      ]
-    );
+      },
+    ]);
   };
 
   return (
@@ -270,105 +245,69 @@ export function CloudSyncCard({
           </View>
         ) : null}
 
-        <View style={[styles.divider, { backgroundColor: colors.divider }]} />
-
-        {/* Default setter name */}
-        <View style={styles.fieldGroup}>
-          <Text style={[styles.fieldLabel, { color: colors.mutedText }]}>
-            Il tuo nome tracciatore (precompilato sui nuovi giri)
-          </Text>
-          <View style={styles.inlineRow}>
-            <TextInput
-              value={setterDraft}
-              onChangeText={setSetterDraft}
-              onEndEditing={() => {
-                void handleSaveDefaultSetter();
-              }}
-              placeholder="Es. Lorenzo"
-              placeholderTextColor={colors.mutedText}
-              maxLength={60}
-              style={[
-                styles.textInput,
-                {
-                  color: colors.text,
-                  backgroundColor: colors.surface,
-                  borderColor: colors.border,
-                },
-              ]}
-            />
-            <Pressable
-              disabled={isBusy}
-              onPress={() => {
-                void handleSaveDefaultSetter();
-              }}
-              style={({ pressed }) => [
-                styles.smallButton,
-                {
-                  backgroundColor: colors.surface,
-                  borderColor: colors.border,
-                  opacity: isBusy ? 0.5 : pressed ? 0.8 : 1,
-                },
-              ]}
-            >
-              <Text style={[styles.smallButtonText, { color: colors.text }]}>
-                Salva
-              </Text>
-            </Pressable>
-          </View>
-        </View>
-
-        {/* PIN input */}
         {cloudEnabled ? (
-          <View style={styles.fieldGroup}>
-            <View style={styles.pinLabelRow}>
-              <Text style={[styles.fieldLabel, { color: colors.mutedText }]}>
-                PIN Gruppo o Admin
-              </Text>
-              {role !== 'viewer' ? (
-                <Pressable onPress={handleClearPin} hitSlop={8}>
-                  <Text style={[styles.clearPinText, { color: colors.danger }]}>
-                    Esci ({CLOUD_ROLE_LABELS[role]})
+          <>
+            <View style={[styles.divider, { backgroundColor: colors.divider }]} />
+
+            {role !== 'viewer' ? (
+              <View style={styles.accountRow}>
+                <View style={styles.accountInfoCol}>
+                  <Text style={[styles.accountLabel, { color: colors.mutedText }]}>
+                    Account attivo
+                  </Text>
+                  <Text
+                    style={[styles.accountUsername, { color: colors.text }]}
+                    numberOfLines={1}
+                  >
+                    @{activeUsername}
+                  </Text>
+                </View>
+
+                <Pressable
+                  disabled={isBusy}
+                  onPress={handleLogout}
+                  accessibilityRole="button"
+                  accessibilityLabel="Esci dall'account"
+                  style={({ pressed }) => [
+                    styles.logoutButton,
+                    {
+                      backgroundColor: `${colors.danger}14`,
+                      borderColor: `${colors.danger}40`,
+                      opacity: isBusy ? 0.5 : pressed ? 0.78 : 1,
+                    },
+                  ]}
+                >
+                  <Text style={[styles.logoutButtonText, { color: colors.danger }]}>
+                    Esci
                   </Text>
                 </Pressable>
-              ) : null}
-            </View>
-            <View style={styles.inlineRow}>
-              <TextInput
-                value={pinDraft}
-                onChangeText={setPinDraft}
-                placeholder="Inserisci PIN..."
-                placeholderTextColor={colors.mutedText}
-                secureTextEntry
-                autoCapitalize="none"
-                autoCorrect={false}
-                maxLength={32}
-                style={[
-                  styles.textInput,
-                  {
-                    color: colors.text,
-                    backgroundColor: colors.surface,
-                    borderColor: colors.border,
-                  },
-                ]}
-              />
-              <Pressable
-                disabled={isBusy}
-                onPress={() => {
-                  void handleVerifyPin();
-                }}
-                style={({ pressed }) => [
-                  styles.smallButton,
-                  {
-                    backgroundColor: colors.accentCta,
-                    borderColor: colors.accentCta,
-                    opacity: isBusy ? 0.5 : pressed ? 0.85 : 1,
-                  },
-                ]}
-              >
-                <Text style={styles.smallButtonTextLight}>Sblocca</Text>
-              </Pressable>
-            </View>
-          </View>
+              </View>
+            ) : (
+              <View style={styles.loggedOutBlock}>
+                <Text style={[styles.loggedOutInfo, { color: colors.mutedText }]}>
+                  Accedi o registrati con il tuo account personale per creare
+                  tracciati e sincronizzare chiusi e preferiti.
+                </Text>
+                <Pressable
+                  disabled={isBusy}
+                  onPress={handleGoToLogin}
+                  accessibilityRole="button"
+                  accessibilityLabel="Accedi o Registrati nella Home"
+                  style={({ pressed }) => [
+                    styles.primaryLoginButton,
+                    {
+                      backgroundColor: colors.accentCta,
+                      opacity: isBusy ? 0.5 : pressed ? 0.86 : 1,
+                    },
+                  ]}
+                >
+                  <Text style={styles.primaryLoginButtonText}>
+                    Accedi o Registrati (Home)
+                  </Text>
+                </Pressable>
+              </View>
+            )}
+          </>
         ) : null}
 
         {busyAction ? (
@@ -490,51 +429,55 @@ const styles = StyleSheet.create({
   divider: {
     height: StyleSheet.hairlineWidth,
   },
-  fieldGroup: {
-    gap: 6,
-  },
-  pinLabelRow: {
+  accountRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: 10,
   },
-  fieldLabel: {
+  accountInfoCol: {
+    flex: 1,
+    minWidth: 0,
+    gap: 2,
+  },
+  accountLabel: {
     fontSize: 12,
     fontWeight: '600',
   },
-  clearPinText: {
-    fontSize: 12,
-    fontWeight: '700',
+  accountUsername: {
+    fontSize: 15,
+    fontWeight: '800',
   },
-  inlineRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  textInput: {
-    flex: 1,
-    minHeight: 42,
-    borderRadius: 10,
-    borderWidth: 1,
-    paddingHorizontal: 12,
-    fontSize: 14,
-  },
-  smallButton: {
-    minHeight: 42,
+  logoutButton: {
+    minHeight: 36,
     paddingHorizontal: 14,
-    borderRadius: 10,
+    borderRadius: 999,
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  smallButtonText: {
+  logoutButtonText: {
     fontSize: 13,
     fontWeight: '700',
   },
-  smallButtonTextLight: {
-    fontSize: 13,
-    fontWeight: '700',
+  loggedOutBlock: {
+    gap: 10,
+  },
+  loggedOutInfo: {
+    fontSize: 12,
+    lineHeight: 17,
+  },
+  primaryLoginButton: {
+    minHeight: 44,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 14,
+  },
+  primaryLoginButtonText: {
     color: '#FFFFFF',
+    fontSize: 14,
+    fontWeight: '700',
   },
   busyRow: {
     flexDirection: 'row',

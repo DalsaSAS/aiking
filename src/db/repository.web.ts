@@ -9,6 +9,7 @@ import {
 import { normalizeRouteListIds } from '@/cloud/permissions';
 import type {
   CloudMember,
+  CloudRole,
   CloudSetter,
   CloudSettings,
   FontGrade,
@@ -22,6 +23,7 @@ import type {
   SyncActionType,
   SyncEntityType,
   SyncQueueItem,
+  UserRouteState,
   Wall,
   WallBackupPayload,
 } from '@/types/climbing';
@@ -115,6 +117,8 @@ export interface CloudPullBatch {
     setter: CloudSetter;
     deletedAt: string | null;
   }>;
+  userRouteStates?: UserRouteState[];
+  userRouteStatesFullSnapshot?: boolean;
 }
 
 export async function getWall(): Promise<Wall | null> {
@@ -327,24 +331,29 @@ export async function deleteRouteList(id: string): Promise<void> {
 
 export async function listCloudMembers(): Promise<CloudMember[]> {
   const state = await getWebState();
-  return [...state.cloudMembers].sort((a, b) =>
-    b.lastSeenAt.localeCompare(a.lastSeenAt)
-  );
+  return [...state.cloudMembers]
+    .map((m) => ({
+      ...m,
+      userId: m.userId ?? m.deviceId,
+    }))
+    .sort((a, b) => b.lastSeenAt.localeCompare(a.lastSeenAt));
 }
 
 export async function upsertLocalCloudMember(
   member: CloudMember
 ): Promise<void> {
-  const deviceId = member.deviceId.trim();
+  const deviceId = (member.userId ?? member.deviceId).trim();
   if (!deviceId) {
     return;
   }
   const state = await getWebState();
   const normalized: CloudMember = {
     deviceId,
+    userId: member.userId?.trim() || deviceId,
     displayName:
       member.displayName.trim() || (member.role === 'admin' ? 'Admin' : 'Amico'),
     role: member.role,
+    ...(member.createdAt !== undefined ? { createdAt: member.createdAt } : {}),
     lastSeenAt: member.lastSeenAt,
   };
   const exists = state.cloudMembers.some((m) => m.deviceId === deviceId);
@@ -472,6 +481,9 @@ export async function saveRouteWithSteps(
     ...(existing?.ownerDeviceId ?? route.ownerDeviceId
       ? { ownerDeviceId: existing?.ownerDeviceId ?? route.ownerDeviceId }
       : {}),
+    ...(existing?.ownerUserId ?? route.ownerUserId
+      ? { ownerUserId: existing?.ownerUserId ?? route.ownerUserId }
+      : {}),
     isCompleted:
       route.isCompleted !== undefined
         ? route.isCompleted
@@ -550,6 +562,43 @@ export async function toggleRouteFavorite(id: string): Promise<boolean> {
   );
   await persistWebState({ ...state, routes: nextRoutes });
   return nextVal;
+}
+
+export async function getRouteFlags(
+  id: string
+): Promise<{ isCompleted: boolean; isFavorite: boolean } | null> {
+  const state = await getWebState();
+  const route = state.routes.find((r) => r.id === id);
+  if (!route) {
+    return null;
+  }
+  return {
+    isCompleted: Boolean(route.isCompleted),
+    isFavorite: Boolean(route.isFavorite),
+  };
+}
+
+export async function listLocalMarkedRouteStates(): Promise<
+  Array<{ routeId: string; isCompleted: boolean; isFavorite: boolean }>
+> {
+  const state = await getWebState();
+  return state.routes
+    .filter((r) => Boolean(r.isCompleted) || Boolean(r.isFavorite))
+    .map((r) => ({
+      routeId: r.id,
+      isCompleted: Boolean(r.isCompleted),
+      isFavorite: Boolean(r.isFavorite),
+    }));
+}
+
+export async function clearLocalUserRouteStates(): Promise<void> {
+  const state = await getWebState();
+  const nextRoutes = state.routes.map((r) => ({
+    ...r,
+    isCompleted: false,
+    isFavorite: false,
+  }));
+  await persistWebState({ ...state, routes: nextRoutes });
 }
 
 export async function deleteRoute(id: string): Promise<void> {
@@ -728,26 +777,91 @@ export async function readWallPhotoForCloud(
 
 export async function getCloudSettings(): Promise<CloudSettings> {
   const state = await getWebState();
-  return { ...state.cloudSettings };
+  const s = state.cloudSettings;
+  const sessionToken = (s.sessionToken ?? '').trim();
+  const storedRole: CloudRole =
+    s.role === 'admin' || s.role === 'friend' ? s.role : 'viewer';
+
+  if (!sessionToken) {
+    if (storedRole !== 'viewer') {
+      const cleaned: CloudSettings = {
+        deviceId: s.deviceId,
+        sessionToken: '',
+        userId: null,
+        username: '',
+        role: 'viewer',
+        defaultSetterName: '',
+        lastSyncedAt: s.lastSyncedAt ?? null,
+      };
+      await persistWebState({ ...state, cloudSettings: cleaned });
+      return cleaned;
+    }
+    return {
+      deviceId: s.deviceId,
+      sessionToken: '',
+      userId: null,
+      username: '',
+      role: 'viewer',
+      defaultSetterName: (s.defaultSetterName ?? '').trim(),
+      lastSyncedAt: s.lastSyncedAt ?? null,
+    };
+  }
+
+  const userId = s.userId?.trim() || null;
+  const username = (s.username ?? '').trim();
+  const defaultSetterName = username
+    ? username
+    : (s.defaultSetterName ?? '').trim();
+
+  return {
+    deviceId: s.deviceId,
+    sessionToken,
+    userId,
+    username,
+    role: storedRole,
+    defaultSetterName,
+    lastSyncedAt: s.lastSyncedAt ?? null,
+  };
 }
 
 export async function saveCloudSettingsPatch(
   patch: Partial<Omit<CloudSettings, 'deviceId'>>
 ): Promise<CloudSettings> {
   const state = await getWebState();
+  const nextSessionToken =
+    patch.sessionToken !== undefined
+      ? patch.sessionToken.trim()
+      : (state.cloudSettings.sessionToken ?? '').trim();
+  const nextUsername =
+    patch.username !== undefined
+      ? patch.username.trim()
+      : (state.cloudSettings.username ?? '').trim();
+  const nextDefaultSetterName =
+    patch.defaultSetterName !== undefined
+      ? patch.defaultSetterName.trim()
+      : nextSessionToken && nextUsername
+        ? nextUsername
+        : (state.cloudSettings.defaultSetterName ?? '').trim();
   const nextSettings: CloudSettings = {
-    ...state.cloudSettings,
-    ...(patch.pin !== undefined ? { pin: patch.pin } : {}),
-    ...(patch.role !== undefined ? { role: patch.role } : {}),
-    ...(patch.defaultSetterName !== undefined
-      ? { defaultSetterName: patch.defaultSetterName.trim() }
-      : {}),
-    ...(patch.lastSyncedAt !== undefined
-      ? { lastSyncedAt: patch.lastSyncedAt }
-      : {}),
+    deviceId: state.cloudSettings.deviceId,
+    sessionToken: nextSessionToken,
+    userId:
+      patch.userId !== undefined
+        ? patch.userId
+          ? patch.userId.trim()
+          : null
+        : state.cloudSettings.userId ?? null,
+    username: nextUsername,
+    role: patch.role !== undefined ? patch.role : state.cloudSettings.role,
+    defaultSetterName:
+      nextSessionToken && nextUsername ? nextUsername : nextDefaultSetterName,
+    lastSyncedAt:
+      patch.lastSyncedAt !== undefined
+        ? patch.lastSyncedAt
+        : state.cloudSettings.lastSyncedAt ?? null,
   };
   await persistWebState({ ...state, cloudSettings: nextSettings });
-  return nextSettings;
+  return getCloudSettings();
 }
 
 export async function enqueueSyncItem(item: {
@@ -789,6 +903,14 @@ export async function removeSyncQueueItem(id: string): Promise<void> {
   });
 }
 
+export async function clearSyncQueue(): Promise<void> {
+  const state = await getWebState();
+  await persistWebState({
+    ...state,
+    syncQueue: [],
+  });
+}
+
 export async function applyCloudPullBatch(
   batch: CloudPullBatch
 ): Promise<{ appliedRoutes: number; removedRoutes: number; appliedHolds: number }> {
@@ -806,6 +928,11 @@ export async function applyCloudPullBatch(
   const pendingSetterIds = new Set(
     state.syncQueue
       .filter((q) => q.entityType === 'setter')
+      .map((q) => q.entityId)
+  );
+  const pendingRouteStateIds = new Set(
+    state.syncQueue
+      .filter((q) => q.entityType === 'route_state')
       .map((q) => q.entityId)
   );
   const hasPendingHolds = state.syncQueue.some((q) => q.entityType === 'holds');
@@ -870,8 +997,18 @@ export async function applyCloudPullBatch(
       continue;
     }
     const existing = routeMap.get(id);
+    const resolvedOwnerDeviceId =
+      existing?.ownerDeviceId ?? entry.route.ownerDeviceId;
+    const resolvedOwnerUserId =
+      existing?.ownerUserId ?? entry.route.ownerUserId;
     routeMap.set(id, {
       ...entry.route,
+      ...(resolvedOwnerDeviceId !== undefined
+        ? { ownerDeviceId: resolvedOwnerDeviceId }
+        : {}),
+      ...(resolvedOwnerUserId !== undefined
+        ? { ownerUserId: resolvedOwnerUserId }
+        : {}),
       isCompleted: Boolean(existing?.isCompleted),
       isFavorite: Boolean(existing?.isFavorite),
     });
@@ -903,14 +1040,18 @@ export async function applyCloudPullBatch(
   if (batch.members !== undefined) {
     const memberMap = new Map<string, CloudMember>();
     for (const member of batch.members) {
-      const deviceId = member.deviceId.trim();
+      const deviceId = (member.userId ?? member.deviceId).trim();
       if (!deviceId) continue;
       memberMap.set(deviceId, {
         deviceId,
+        userId: member.userId?.trim() || deviceId,
         displayName:
           member.displayName.trim() ||
           (member.role === 'admin' ? 'Admin' : 'Amico'),
         role: member.role,
+        ...(member.createdAt !== undefined
+          ? { createdAt: member.createdAt }
+          : {}),
         lastSeenAt: member.lastSeenAt,
       });
     }
@@ -937,6 +1078,41 @@ export async function applyCloudPullBatch(
         ...entry.setter,
         name: cleanName,
       });
+    }
+  }
+
+  // 7. Apply per-user route states (skip routes with pending local route_state sync)
+  if (batch.userRouteStates !== undefined) {
+    const stateByRouteId = new Map(
+      batch.userRouteStates.map((st) => [st.routeId, st])
+    );
+    if (batch.userRouteStatesFullSnapshot) {
+      for (const [routeId, route] of routeMap.entries()) {
+        if (pendingRouteStateIds.has(routeId)) {
+          continue;
+        }
+        const st = stateByRouteId.get(routeId);
+        routeMap.set(routeId, {
+          ...route,
+          isCompleted: Boolean(st?.isCompleted),
+          isFavorite: Boolean(st?.isFavorite),
+        });
+      }
+    } else {
+      for (const st of batch.userRouteStates) {
+        if (pendingRouteStateIds.has(st.routeId)) {
+          continue;
+        }
+        const route = routeMap.get(st.routeId);
+        if (!route) {
+          continue;
+        }
+        routeMap.set(st.routeId, {
+          ...route,
+          isCompleted: Boolean(st.isCompleted),
+          isFavorite: Boolean(st.isFavorite),
+        });
+      }
     }
   }
 

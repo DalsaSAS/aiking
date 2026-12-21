@@ -141,9 +141,13 @@ export function RouteEditorScreen() {
   const [existingOwnerDeviceId, setExistingOwnerDeviceId] = useState<
     string | undefined
   >(undefined);
+  const [existingOwnerUserId, setExistingOwnerUserId] = useState<
+    string | undefined
+  >(undefined);
   const [localDeviceId, setLocalDeviceId] = useState<string | undefined>(
     undefined
   );
+  const [localUserId, setLocalUserId] = useState<string | null>(null);
 
   const [routeType, setRouteType] = useState<RouteType>(initialType);
   const [name, setName] = useState('');
@@ -215,11 +219,13 @@ export function RouteEditorScreen() {
         setCloudMembers(loadedMembers);
         setCloudSetters(loadedSetters);
         setLocalDeviceId(loadedCloudSettings.deviceId);
+        setLocalUserId(loadedCloudSettings.userId ?? null);
 
         if (existingRoute) {
           setExistingId(existingRoute.id);
           setExistingCreatedAt(existingRoute.createdAt);
           setExistingOwnerDeviceId(existingRoute.ownerDeviceId);
+          setExistingOwnerUserId(existingRoute.ownerUserId);
           setRouteType(existingRoute.type);
           setName(existingRoute.name);
           setGradeFont(existingRoute.gradeFont);
@@ -739,11 +745,17 @@ export function RouteEditorScreen() {
       const formattedSetter = formatSetterNames(selectedSetters);
       const trimmedNotes = notes.trim();
       const resolvedOwner = existingId ? existingOwnerDeviceId : localDeviceId;
+      const resolvedOwnerUserId = existingId
+        ? existingOwnerUserId
+        : localUserId ?? undefined;
       const savedRoute = await saveRouteWithSteps(
         {
           ...(existingId ? { id: existingId } : {}),
           ...(existingCreatedAt ? { createdAt: existingCreatedAt } : {}),
           ...(resolvedOwner ? { ownerDeviceId: resolvedOwner } : {}),
+          ...(resolvedOwnerUserId
+            ? { ownerUserId: resolvedOwnerUserId }
+            : {}),
           type: routeType,
           name: trimmedName,
           gradeFont,
@@ -787,9 +799,11 @@ export function RouteEditorScreen() {
     existingCreatedAt,
     existingId,
     existingOwnerDeviceId,
+    existingOwnerUserId,
     footRule,
     gradeFont,
     localDeviceId,
+    localUserId,
     name,
     notes,
     routeType,

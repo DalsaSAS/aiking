@@ -47,6 +47,7 @@ CREATE TABLE IF NOT EXISTS routes (
   created_at TEXT NOT NULL,
   updated_at TEXT,
   owner_device_id TEXT,
+  owner_user_id TEXT,
   is_completed INTEGER NOT NULL DEFAULT 0,
   is_favorite INTEGER NOT NULL DEFAULT 0
 );
@@ -380,6 +381,9 @@ async function runMigrations(db: SQLiteDatabase): Promise<void> {
   }
   if (!routeCols.some((col) => col.name === 'owner_device_id')) {
     await db.execAsync('ALTER TABLE routes ADD COLUMN owner_device_id TEXT;');
+  }
+  if (!routeCols.some((col) => col.name === 'owner_user_id')) {
+    await db.execAsync('ALTER TABLE routes ADD COLUMN owner_user_id TEXT;');
   }
   if (!routeCols.some((col) => col.name === 'updated_at')) {
     await db.execAsync('ALTER TABLE routes ADD COLUMN updated_at TEXT;');
