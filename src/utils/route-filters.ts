@@ -1,5 +1,10 @@
 import type { FontGrade, Route } from '@/types/climbing';
-import { compareFontGrades, FONT_GRADES } from './font-grades';
+import {
+  compareFontGrades,
+  GRADED_FONT_GRADES,
+  isProjectGrade,
+  isRouteProject,
+} from './font-grades';
 import { routeHasSetter, routeMatchesAnySetter } from './setters';
 
 export type RouteSortBy = 'recent' | 'easiest' | 'hardest';
@@ -16,6 +21,7 @@ export interface RouteFiltersState {
   onlyFavorites: boolean;
   onlyCompleted: boolean;
   onlyCreatedByMe: boolean;
+  onlyProjects: boolean;
 }
 
 export interface RouteFilterContext {
@@ -26,8 +32,8 @@ export interface RouteFilterContext {
 }
 
 export const DEFAULT_ROUTE_FILTERS: RouteFiltersState = {
-  minGrade: FONT_GRADES[0], // '4'
-  maxGrade: FONT_GRADES[FONT_GRADES.length - 1], // '8C+'
+  minGrade: GRADED_FONT_GRADES[0], // '4'
+  maxGrade: GRADED_FONT_GRADES[GRADED_FONT_GRADES.length - 1], // '8C+'
   sortBy: 'recent',
   setters: [],
   holdIds: [],
@@ -36,6 +42,7 @@ export const DEFAULT_ROUTE_FILTERS: RouteFiltersState = {
   onlyFavorites: false,
   onlyCompleted: false,
   onlyCreatedByMe: false,
+  onlyProjects: false,
 };
 
 function isGradeWithinRange(
@@ -86,6 +93,9 @@ export function countActiveRouteFilters(filters: RouteFiltersState): number {
   if (filters.onlyCreatedByMe) {
     count += 1;
   }
+  if (filters.onlyProjects) {
+    count += 1;
+  }
 
   return count;
 }
@@ -98,6 +108,9 @@ export function applyRouteFilters<T extends Route>(
   const isReversed = compareFontGrades(filters.minGrade, filters.maxGrade) > 0;
   const lowGrade = isReversed ? filters.maxGrade : filters.minGrade;
   const highGrade = isReversed ? filters.minGrade : filters.maxGrade;
+  const isFullNumericRange =
+    lowGrade === GRADED_FONT_GRADES[0] &&
+    highGrade === GRADED_FONT_GRADES[GRADED_FONT_GRADES.length - 1];
 
   const hasSetterFilter = filters.setters.length > 0;
   const normalizedSetters = hasSetterFilter
@@ -112,17 +125,23 @@ export function applyRouteFilters<T extends Route>(
   const normalizedQuery = context.searchQuery?.trim().toLowerCase() ?? '';
 
   const filtered = routes.filter((route) => {
-    const primaryInRange = isGradeWithinRange(
-      route.gradeFont,
-      lowGrade,
-      highGrade
-    );
-    const secondaryInRange = route.secondaryGradeFont
-      ? isGradeWithinRange(route.secondaryGradeFont, lowGrade, highGrade)
-      : false;
+    if (filters.onlyProjects) {
+      if (!isRouteProject(route)) {
+        return false;
+      }
+    } else if (!isFullNumericRange) {
+      const primaryInRange =
+        !isProjectGrade(route.gradeFont) &&
+        isGradeWithinRange(route.gradeFont, lowGrade, highGrade);
+      const secondaryInRange = Boolean(
+        route.secondaryGradeFont &&
+          !isProjectGrade(route.secondaryGradeFont) &&
+          isGradeWithinRange(route.secondaryGradeFont, lowGrade, highGrade)
+      );
 
-    if (!primaryInRange && !secondaryInRange) {
-      return false;
+      if (!primaryInRange && !secondaryInRange) {
+        return false;
+      }
     }
 
     if (hasSetterFilter && normalizedSetters) {
@@ -177,16 +196,24 @@ export function applyRouteFilters<T extends Route>(
   });
 
   return filtered.sort((a, b) => {
-    if (filters.sortBy === 'easiest') {
-      const gradeDiff = compareFontGrades(a.gradeFont, b.gradeFont);
-      if (gradeDiff !== 0) {
-        return gradeDiff;
-      }
-      return b.createdAt.localeCompare(a.createdAt);
-    }
+    if (filters.sortBy === 'easiest' || filters.sortBy === 'hardest') {
+      const aIsProject = isProjectGrade(a.gradeFont);
+      const bIsProject = isProjectGrade(b.gradeFont);
 
-    if (filters.sortBy === 'hardest') {
-      const gradeDiff = compareFontGrades(b.gradeFont, a.gradeFont);
+      if (aIsProject && bIsProject) {
+        return b.createdAt.localeCompare(a.createdAt);
+      }
+      if (aIsProject) {
+        return 1;
+      }
+      if (bIsProject) {
+        return -1;
+      }
+
+      const gradeDiff =
+        filters.sortBy === 'easiest'
+          ? compareFontGrades(a.gradeFont, b.gradeFont)
+          : compareFontGrades(b.gradeFont, a.gradeFont);
       if (gradeDiff !== 0) {
         return gradeDiff;
       }

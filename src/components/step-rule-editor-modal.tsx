@@ -12,7 +12,11 @@ import {
 import { STEP_ROLE_LABELS } from '@/constants';
 import { HOLD_ROLE_COLORS } from '@/theme';
 import type { FontGrade, MatchRule, StepLimb, StepRole } from '@/types/climbing';
-import { FONT_GRADES, getGradeRangeColor } from '@/utils/font-grades';
+import {
+  FONT_GRADES,
+  getGradeRangeColor,
+  isProjectGrade,
+} from '@/utils/font-grades';
 
 const EDITOR_ACCENT = '#EC1C3E';
 const EDITOR_DANGER = '#EF4444';
@@ -288,9 +292,15 @@ export function StepRuleForm({
                   }}
                   hitSlop={4}
                   accessibilityRole="button"
+                  accessibilityLabel={
+                    isProjectGrade(grade)
+                      ? 'Etichetta Top progetto (?)'
+                      : `Etichetta Top ${grade}`
+                  }
                   accessibilityState={{ selected: isSelected }}
                   style={({ pressed }) => [
                     styles.chip,
+                    styles.gradeChip,
                     isSelected
                       ? {
                           backgroundColor: gradeColor,
@@ -370,9 +380,15 @@ export function StepRuleForm({
                     }}
                     hitSlop={4}
                     accessibilityRole="button"
+                    accessibilityLabel={
+                      isProjectGrade(grade)
+                        ? 'Etichetta Top progetto (?)'
+                        : `Etichetta Top ${grade}`
+                    }
                     accessibilityState={{ selected: isSelected }}
                     style={({ pressed }) => [
                       styles.chip,
+                      styles.gradeChip,
                       isSelected
                         ? {
                             backgroundColor: gradeColor,
@@ -611,6 +627,10 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
+  },
+  gradeChip: {
+    minWidth: 44,
+    justifyContent: 'center',
   },
   chipIdle: {
     backgroundColor: '#242934',

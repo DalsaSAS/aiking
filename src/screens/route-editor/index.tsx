@@ -67,7 +67,11 @@ import type {
   StepRole,
   Wall,
 } from '@/types/climbing';
-import { FONT_GRADES, getGradeRangeColor } from '@/utils/font-grades';
+import {
+  FONT_GRADES,
+  getGradeRangeColor,
+  isProjectGrade,
+} from '@/utils/font-grades';
 import { consumePendingImportedRouteDraft } from '@/utils/pending-route-draft';
 import {
   formatSetterNames,
@@ -914,7 +918,11 @@ export function RouteEditorScreen() {
                 }}
                 hitSlop={4}
                 accessibilityRole="button"
-                accessibilityLabel={`Grado ${gradeFont}, tocca per cambiare`}
+                accessibilityLabel={
+                  isProjectGrade(gradeFont)
+                    ? 'Progetto (?), tocca per cambiare grado'
+                    : `Grado ${gradeFont}, tocca per cambiare`
+                }
                 style={({ pressed }) => [
                   styles.gradeSelector,
                   { backgroundColor: gradeColor },
@@ -934,7 +942,9 @@ export function RouteEditorScreen() {
                   accessibilityRole="button"
                   accessibilityLabel={
                     secondaryGradeFont
-                      ? `Secondo grado ${secondaryGradeFont}, tocca per cambiare`
+                      ? isProjectGrade(secondaryGradeFont)
+                        ? 'Secondo grado progetto (?), tocca per cambiare'
+                        : `Secondo grado ${secondaryGradeFont}, tocca per cambiare`
                       : 'Aggiungi secondo grado'
                   }
                   style={({ pressed }) => [
@@ -1359,6 +1369,7 @@ export function RouteEditorScreen() {
                     ? secondaryGradeFont === grade
                     : gradeFont === grade;
                 const itemColor = getGradeRangeColor(grade);
+                const isProject = isProjectGrade(grade);
                 return (
                   <Pressable
                     key={grade}
@@ -1369,11 +1380,17 @@ export function RouteEditorScreen() {
                         );
                       } else {
                         setGradeFont(grade);
+                        if (secondaryGradeFont === grade) {
+                          setSecondaryGradeFont(undefined);
+                        }
                       }
                       setGradeModalVisible(false);
                       void Haptics.selectionAsync();
                     }}
                     accessibilityRole="button"
+                    accessibilityLabel={
+                      isProject ? 'Progetto (?)' : `Grado ${grade}`
+                    }
                     accessibilityState={{ selected: active }}
                     style={({ pressed }) => [
                       styles.gradeGridItem,
@@ -1392,6 +1409,7 @@ export function RouteEditorScreen() {
                     <Text
                       style={[
                         styles.gradeGridText,
+                        isProject && styles.gradeGridProjectSymbol,
                         active
                           ? styles.gradeGridTextActive
                           : styles.gradeGridTextIdle,
@@ -1399,6 +1417,20 @@ export function RouteEditorScreen() {
                     >
                       {grade}
                     </Text>
+                    {isProject ? (
+                      <Text
+                        numberOfLines={1}
+                        adjustsFontSizeToFit
+                        style={[
+                          styles.gradeGridProjectCaption,
+                          active
+                            ? styles.gradeGridProjectCaptionActive
+                            : styles.gradeGridProjectCaptionIdle,
+                        ]}
+                      >
+                        Progetto
+                      </Text>
+                    ) : null}
                   </Pressable>
                 );
               })}
@@ -2388,12 +2420,28 @@ const styles = StyleSheet.create({
     height: 44,
     borderRadius: 12,
     borderWidth: 1.5,
+    paddingHorizontal: 3,
     alignItems: 'center',
     justifyContent: 'center',
   },
   gradeGridText: {
     fontSize: 14,
     fontWeight: '800',
+  },
+  gradeGridProjectSymbol: {
+    fontSize: 15,
+    lineHeight: 17,
+  },
+  gradeGridProjectCaption: {
+    fontSize: 9,
+    fontWeight: '700',
+    lineHeight: 11,
+  },
+  gradeGridProjectCaptionActive: {
+    color: 'rgba(255, 255, 255, 0.92)',
+  },
+  gradeGridProjectCaptionIdle: {
+    color: '#94A3B8',
   },
   gradeGridTextActive: {
     color: '#FFFFFF',

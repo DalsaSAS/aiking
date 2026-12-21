@@ -1,4 +1,5 @@
 export type FontGrade =
+  | '?'
   | '4'
   | '4+'
   | '5'
@@ -93,7 +94,7 @@ export interface CloudSettings {
 }
 
 export type SyncEntityType = 'route' | 'wall' | 'holds' | 'list' | 'setter';
-export type SyncActionType = 'upsert' | 'delete' | 'replace';
+export type SyncActionType = 'upsert' | 'delete' | 'replace' | 'grade';
 
 export type SyncQueueOperation =
   | 'list_upsert'

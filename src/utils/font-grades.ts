@@ -1,7 +1,9 @@
 import type { FontGrade, Route } from '@/types/climbing';
 import { routeHasSetter } from './setters';
 
-export const FONT_GRADES: readonly FontGrade[] = [
+export const PROJECT_GRADE: FontGrade = '?';
+
+export const GRADED_FONT_GRADES: readonly FontGrade[] = [
   '4',
   '4+',
   '5',
@@ -25,6 +27,24 @@ export const FONT_GRADES: readonly FontGrade[] = [
   '8C',
   '8C+',
 ] as const;
+
+export const FONT_GRADES: readonly FontGrade[] = [
+  PROJECT_GRADE,
+  ...GRADED_FONT_GRADES,
+] as const;
+
+export function isProjectGrade(grade?: FontGrade | string | null): boolean {
+  return grade === PROJECT_GRADE;
+}
+
+export function isRouteProject(
+  route: Pick<Route, 'gradeFont' | 'secondaryGradeFont'>
+): boolean {
+  return (
+    route.gradeFont === PROJECT_GRADE ||
+    route.secondaryGradeFont === PROJECT_GRADE
+  );
+}
 
 const FONT_GRADE_INDEX = new Map<FontGrade, number>(
   FONT_GRADES.map((grade, index) => [grade, index])
@@ -51,6 +71,7 @@ export function formatRouteGrade(
 }
 
 const GRADE_RANGE_COLORS = {
+  '?': '#64748B',
   '4': '#10B981',
   '5': '#0EA5E9',
   '6': '#F97316',
@@ -62,6 +83,9 @@ export function getGradeRangeColor(
   gradeFont: FontGrade,
   _secondaryGradeFont?: FontGrade
 ): string {
+  if (gradeFont === PROJECT_GRADE) {
+    return GRADE_RANGE_COLORS['?'];
+  }
   const band = gradeFont.charAt(0);
   if (band === '4') {
     return GRADE_RANGE_COLORS['4'];

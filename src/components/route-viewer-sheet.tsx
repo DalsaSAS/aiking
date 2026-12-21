@@ -47,6 +47,8 @@ export interface RouteViewerSheetProps {
   dimmingEnabled: boolean;
   exporting: boolean;
   bottomInset: number;
+  canGradeProject?: boolean;
+  onOpenGradeProject?: () => void;
   onToggleCompleted: () => void;
   onToggleFavorite: () => void;
   onToggleDimming: () => void;
@@ -61,6 +63,8 @@ export const RouteViewerSheet = React.memo(function RouteViewerSheet({
   dimmingEnabled,
   exporting,
   bottomInset,
+  canGradeProject = false,
+  onOpenGradeProject,
   onToggleCompleted,
   onToggleFavorite,
   onToggleDimming,
@@ -68,6 +72,7 @@ export const RouteViewerSheet = React.memo(function RouteViewerSheet({
   onExportPng,
   onShareJson,
 }: RouteViewerSheetProps) {
+  const showGradeAction = Boolean(canGradeProject && onOpenGradeProject);
   const gradeLabel = formatRouteGrade(
     route.gradeFont,
     route.secondaryGradeFont
@@ -90,17 +95,44 @@ export const RouteViewerSheet = React.memo(function RouteViewerSheet({
       <View style={styles.grabHandle} />
 
       <View style={styles.gradeCard}>
-        <View style={styles.gradeBlock}>
-          <Text
-            style={[
-              styles.gradeText,
-              { fontSize: gradeLabel.length > 3 ? 20 : 28 },
+        {showGradeAction ? (
+          <Pressable
+            onPress={onOpenGradeProject}
+            hitSlop={4}
+            accessibilityRole="button"
+            accessibilityLabel={`Grada progetto (${gradeLabel})`}
+            style={({ pressed }) => [
+              styles.gradeBlock,
+              styles.gradeBlockPressable,
+              pressed && styles.buttonPressed,
             ]}
-            numberOfLines={1}
           >
-            {gradeLabel}
-          </Text>
-        </View>
+            <Text
+              style={[
+                styles.gradeText,
+                { fontSize: gradeLabel.length > 3 ? 19 : 26 },
+              ]}
+              numberOfLines={1}
+            >
+              {gradeLabel}
+            </Text>
+            <Text style={styles.gradeActionCaption} numberOfLines={1}>
+              Grada
+            </Text>
+          </Pressable>
+        ) : (
+          <View style={styles.gradeBlock}>
+            <Text
+              style={[
+                styles.gradeText,
+                { fontSize: gradeLabel.length > 3 ? 20 : 28 },
+              ]}
+              numberOfLines={1}
+            >
+              {gradeLabel}
+            </Text>
+          </View>
+        )}
 
         <View style={styles.gradeDivider} />
 
@@ -142,6 +174,25 @@ export const RouteViewerSheet = React.memo(function RouteViewerSheet({
         style={styles.pillBar}
         contentContainerStyle={styles.pillBarContent}
       >
+        {showGradeAction ? (
+          <Pressable
+            onPress={onOpenGradeProject}
+            hitSlop={4}
+            accessibilityRole="button"
+            accessibilityLabel="Grada progetto"
+            style={({ pressed }) => [
+              styles.pillButton,
+              styles.pillButtonGradeAction,
+              pressed && styles.buttonPressed,
+            ]}
+          >
+            <EditIcon size={17} color="#FFFFFF" />
+            <Text style={[styles.pillLabel, styles.pillLabelGradeAction]}>
+              Grada
+            </Text>
+          </Pressable>
+        ) : null}
+
         <Pressable
           onPress={onToggleFavorite}
           hitSlop={4}
@@ -340,6 +391,23 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  gradeBlockPressable: {
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    marginRight: 12,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: 'rgba(236, 28, 62, 0.55)',
+    backgroundColor: 'rgba(236, 28, 62, 0.16)',
+    gap: 1,
+  },
+  gradeActionCaption: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: '#FDA4AF',
+    textTransform: 'uppercase',
+    letterSpacing: 0.5,
+  },
   gradeText: {
     fontWeight: '900',
     fontStyle: 'italic',
@@ -405,6 +473,14 @@ const styles = StyleSheet.create({
   pillButtonFavoriteActive: {
     borderColor: '#EC1C3E',
     backgroundColor: '#EC1C3E24',
+  },
+  pillButtonGradeAction: {
+    borderColor: '#EC1C3E',
+    backgroundColor: '#EC1C3E',
+  },
+  pillLabelGradeAction: {
+    color: '#FFFFFF',
+    fontWeight: '700',
   },
   pillButtonDisabled: {
     opacity: 0.5,

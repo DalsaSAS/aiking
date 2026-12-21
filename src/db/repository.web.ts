@@ -490,6 +490,40 @@ export async function saveRouteWithSteps(
   return saved;
 }
 
+export async function updateRouteProjectGrade(
+  id: string,
+  gradeFont: FontGrade,
+  secondaryGradeFont?: FontGrade
+): Promise<RouteWithSteps> {
+  const state = await getWebState();
+  const existing = state.routes.find((r) => r.id === id);
+  if (!existing) {
+    throw new Error('Tracciato non trovato');
+  }
+
+  const resolvedSecondary =
+    existing.type === 'giro' &&
+    secondaryGradeFont &&
+    secondaryGradeFont !== gradeFont
+      ? secondaryGradeFont
+      : undefined;
+  const nowIso = new Date().toISOString();
+
+  const { secondaryGradeFont: _prevSecondary, ...rest } = existing;
+  const updated: RouteWithSteps = {
+    ...rest,
+    gradeFont,
+    ...(resolvedSecondary !== undefined
+      ? { secondaryGradeFont: resolvedSecondary }
+      : {}),
+    updatedAt: nowIso,
+  };
+
+  const nextRoutes = state.routes.map((r) => (r.id === id ? updated : r));
+  await persistWebState({ ...state, routes: nextRoutes });
+  return updated;
+}
+
 export async function toggleRouteCompleted(id: string): Promise<boolean> {
   const state = await getWebState();
   const target = state.routes.find((r) => r.id === id);

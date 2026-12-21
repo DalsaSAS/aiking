@@ -251,6 +251,33 @@ export async function pushCloudRouteDelete(
   );
 }
 
+export async function pushCloudProjectGrade(
+  pin: string,
+  routeId: string,
+  gradeFont: FontGrade,
+  secondaryGradeFont?: FontGrade
+): Promise<{
+  id: string;
+  gradeFont: FontGrade;
+  secondaryGradeFont: FontGrade | null;
+  updatedAt: string;
+}> {
+  return fetchJson<{
+    id: string;
+    gradeFont: FontGrade;
+    secondaryGradeFont: FontGrade | null;
+    updatedAt: string;
+  }>('/rest/v1/rpc/grade_cloud_project', {
+    method: 'POST',
+    body: JSON.stringify({
+      p_pin: pin,
+      p_route_id: routeId,
+      p_grade_font: gradeFont,
+      p_secondary_grade_font: secondaryGradeFont ?? null,
+    }),
+  });
+}
+
 export async function pushCloudWallUpsert(
   pin: string,
   payload: {

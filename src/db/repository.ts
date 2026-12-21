@@ -836,6 +836,52 @@ export async function saveRouteWithSteps(
   return withDbTransaction((db) => persistRouteWithSteps(db, route, steps));
 }
 
+export async function updateRouteProjectGrade(
+  id: string,
+  gradeFont: FontGrade,
+  secondaryGradeFont?: FontGrade
+): Promise<RouteWithSteps> {
+  return withDbTransaction(async (db) => {
+    const routeRow = await db.getFirstAsync<RouteRow>(
+      'SELECT id, type, name, grade_font, secondary_grade_font, foot_rule, setter_name, notes, created_at, updated_at, owner_device_id, is_completed, is_favorite FROM routes WHERE id = ?',
+      [id]
+    );
+    if (!routeRow) {
+      throw new Error('Tracciato non trovato');
+    }
+
+    const resolvedSecondary =
+      routeRow.type === 'giro' &&
+      secondaryGradeFont &&
+      secondaryGradeFont !== gradeFont
+        ? secondaryGradeFont
+        : undefined;
+    const nowIso = new Date().toISOString();
+
+    await db.runAsync(
+      'UPDATE routes SET grade_font = ?, secondary_grade_font = ?, updated_at = ? WHERE id = ?',
+      [gradeFont, resolvedSecondary ?? null, nowIso, id]
+    );
+
+    const stepRows = await db.getAllAsync<RouteStepRow>(
+      'SELECT id, route_id, wall_id, step_order, hold_id, freehand_path_json, role, top_grade, limb, match_rule, note FROM route_steps WHERE route_id = ? ORDER BY step_order ASC',
+      [id]
+    );
+
+    const updatedRoute = mapRouteRow({
+      ...routeRow,
+      grade_font: gradeFont,
+      secondary_grade_font: resolvedSecondary ?? null,
+      updated_at: nowIso,
+    });
+
+    return {
+      ...updatedRoute,
+      steps: stepRows.map(mapRouteStepRow),
+    };
+  });
+}
+
 export async function toggleRouteCompleted(id: string): Promise<boolean> {
   return withDbTransaction(async (db) => {
     const result = await db.runAsync(

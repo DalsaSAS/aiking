@@ -56,6 +56,20 @@ export function canManageLists(
   return settings.role === 'admin';
 }
 
+export function canGradeProject(
+  route: Pick<Route, 'gradeFont' | 'secondaryGradeFont'>,
+  settings: Pick<CloudSettings, 'role'>,
+  cloudEnabled: boolean
+): boolean {
+  if (route.gradeFont !== '?' && route.secondaryGradeFont !== '?') {
+    return false;
+  }
+  if (!cloudEnabled) {
+    return true;
+  }
+  return settings.role === 'friend' || settings.role === 'admin';
+}
+
 export function resolveMemberDisplayName(
   defaultSetterName: string | null | undefined,
   role: Exclude<CloudRole, 'viewer'>

@@ -1,6 +1,7 @@
 import { describe, expect, it } from '@jest/globals';
 import {
   canCreateRoute,
+  canGradeProject,
   canManageLists,
   canManageWallAndHolds,
   canModifyRoute,
@@ -40,6 +41,54 @@ describe('cloud permissions and sync cursor helpers', () => {
     expect(canManageLists(viewer, true)).toBe(false);
     expect(canManageLists(friend, true)).toBe(false);
     expect(canManageLists(admin, true)).toBe(true);
+  });
+
+  it('controls project grading permissions for pure and partial projects', () => {
+    const viewer = { role: 'viewer' as const };
+    const friend = { role: 'friend' as const };
+    const admin = { role: 'admin' as const };
+
+    const pureProject = { gradeFont: '?' as const };
+    const partialSecondaryProject = {
+      gradeFont: '7A' as const,
+      secondaryGradeFont: '?' as const,
+    };
+    const partialPrimaryProject = {
+      gradeFont: '?' as const,
+      secondaryGradeFont: '7B' as const,
+    };
+    const gradedBoulder = { gradeFont: '6C' as const };
+    const gradedGiro = {
+      gradeFont: '7A' as const,
+      secondaryGradeFont: '7B' as const,
+    };
+
+    // Offline / cloud not configured
+    expect(canGradeProject(pureProject, viewer, false)).toBe(true);
+    expect(canGradeProject(partialSecondaryProject, viewer, false)).toBe(true);
+    expect(canGradeProject(partialPrimaryProject, viewer, false)).toBe(true);
+    expect(canGradeProject(gradedBoulder, admin, false)).toBe(false);
+    expect(canGradeProject(gradedGiro, admin, false)).toBe(false);
+
+    // Cloud active
+    expect(canGradeProject(pureProject, viewer, true)).toBe(false);
+    expect(canGradeProject(pureProject, friend, true)).toBe(true);
+    expect(canGradeProject(pureProject, admin, true)).toBe(true);
+
+    expect(canGradeProject(partialSecondaryProject, viewer, true)).toBe(false);
+    expect(canGradeProject(partialSecondaryProject, friend, true)).toBe(true);
+    expect(canGradeProject(partialSecondaryProject, admin, true)).toBe(true);
+
+    expect(canGradeProject(partialPrimaryProject, viewer, true)).toBe(false);
+    expect(canGradeProject(partialPrimaryProject, friend, true)).toBe(true);
+    expect(canGradeProject(partialPrimaryProject, admin, true)).toBe(true);
+
+    expect(canGradeProject(gradedBoulder, viewer, true)).toBe(false);
+    expect(canGradeProject(gradedBoulder, friend, true)).toBe(false);
+    expect(canGradeProject(gradedBoulder, admin, true)).toBe(false);
+
+    expect(canGradeProject(gradedGiro, friend, true)).toBe(false);
+    expect(canGradeProject(gradedGiro, admin, true)).toBe(false);
   });
 
   it('resolves cloud member display name with role fallbacks', () => {

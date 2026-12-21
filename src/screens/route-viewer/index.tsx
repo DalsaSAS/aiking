@@ -2,8 +2,10 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ActivityIndicator,
   Alert,
+  Modal,
   Platform,
   Pressable,
+  ScrollView,
   StatusBar,
   StyleSheet,
   Text,
@@ -18,8 +20,15 @@ import * as ScreenOrientation from 'expo-screen-orientation';
 import * as Sharing from 'expo-sharing';
 import { captureRef } from 'react-native-view-shot';
 import { isCloudConfigured } from '@/cloud/config';
-import { canManageLists, canModifyRoute } from '@/cloud/permissions';
-import { queueAndPushRouteDelete } from '@/cloud/sync-service';
+import {
+  canGradeProject,
+  canManageLists,
+  canModifyRoute,
+} from '@/cloud/permissions';
+import {
+  queueAndPushRouteDelete,
+  queueAndPushRouteProjectGrade,
+} from '@/cloud/sync-service';
 import { AddToListModal } from '@/components/add-to-list-modal';
 import { RouteViewerSheet } from '@/components/route-viewer-sheet';
 import { WallCanvas } from '@/components/wall-canvas';
@@ -42,9 +51,11 @@ import {
   listRoutes,
   toggleRouteCompleted,
   toggleRouteFavorite,
+  updateRouteProjectGrade,
 } from '@/db/repository';
 import { shareJsonFile } from '@/screens/shared/file-share';
 import {
+  CheckIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
   CollapseIcon,
@@ -65,6 +76,8 @@ import type {
 import {
   formatRouteGrade,
   getGradeRangeColor,
+  GRADED_FONT_GRADES,
+  isProjectGrade,
   isValidFontGrade,
 } from '@/utils/font-grades';
 import { isPointInPolygon } from '@/utils/geometry';
@@ -127,11 +140,55 @@ export function RouteViewerScreen() {
   const [selectedStepOrder, setSelectedStepOrder] = useState<number | null>(null);
   const [exporting, setExporting] = useState(false);
   const [addToListVisible, setAddToListVisible] = useState(false);
+  const [gradeModalVisible, setGradeModalVisible] = useState(false);
+  const [savingProjectGrade, setSavingProjectGrade] = useState(false);
+  const [dualGradeMode, setDualGradeMode] = useState(false);
+  const [draftPrimaryGrade, setDraftPrimaryGrade] = useState<FontGrade | null>(
+    null
+  );
+  const [draftSecondaryGrade, setDraftSecondaryGrade] =
+    useState<FontGrade | null>(null);
+  const [activeDraftSlot, setActiveDraftSlot] = useState<
+    'primary' | 'secondary'
+  >('primary');
 
   const isAdmin = canManageLists(
     cloudSettings ?? { role: 'viewer' },
     isCloudConfigured()
   );
+
+  const canGrade = Boolean(
+    route &&
+      canGradeProject(
+        route,
+        cloudSettings ?? { role: 'viewer' },
+        isCloudConfigured()
+      )
+  );
+
+  const projectGradeMode = useMemo<
+    'single' | 'secondary_only' | 'primary_only' | 'giro_pure'
+  >(() => {
+    if (!route || route.type !== 'giro') {
+      return 'single';
+    }
+    const primaryIsProject = isProjectGrade(route.gradeFont);
+    const secondaryIsProject = isProjectGrade(route.secondaryGradeFont);
+    if (!primaryIsProject && secondaryIsProject) {
+      return 'secondary_only';
+    }
+    if (
+      primaryIsProject &&
+      route.secondaryGradeFont &&
+      !secondaryIsProject
+    ) {
+      return 'primary_only';
+    }
+    if (primaryIsProject) {
+      return 'giro_pure';
+    }
+    return 'single';
+  }, [route]);
 
   const loadRouteById = useCallback(
     async (targetId: string) => {
@@ -209,6 +266,7 @@ export function RouteViewerScreen() {
       setSelectedHoldId(null);
       setSelectedStepId(null);
       setSelectedStepOrder(null);
+      setGradeModalVisible(false);
       setActiveRouteId(targetId);
       void loadRouteById(targetId);
     },
@@ -431,6 +489,208 @@ export function RouteViewerScreen() {
     void Haptics.selectionAsync();
   }, []);
 
+  const handleOpenGradeModal = useCallback(() => {
+    if (!canGrade) {
+      return;
+    }
+    setDualGradeMode(false);
+    setDraftPrimaryGrade(null);
+    setDraftSecondaryGrade(null);
+    setActiveDraftSlot('primary');
+    setGradeModalVisible(true);
+    void Haptics.selectionAsync();
+  }, [canGrade]);
+
+  const handleCloseGradeModal = useCallback(() => {
+    if (savingProjectGrade) {
+      return;
+    }
+    setGradeModalVisible(false);
+    setDualGradeMode(false);
+    setDraftPrimaryGrade(null);
+    setDraftSecondaryGrade(null);
+    setActiveDraftSlot('primary');
+  }, [savingProjectGrade]);
+
+  const handleSaveProjectGrade = useCallback(
+    async (nextGrade: FontGrade, nextSecondary?: FontGrade) => {
+      if (!route || savingProjectGrade) {
+        return;
+      }
+      const targetId = route.id;
+      const resolvedSecondary =
+        route.type === 'giro' && nextSecondary && nextSecondary !== nextGrade
+          ? nextSecondary
+          : undefined;
+
+      setSavingProjectGrade(true);
+      try {
+        const updated = await updateRouteProjectGrade(
+          targetId,
+          nextGrade,
+          resolvedSecondary
+        );
+        setRoute((prev) => (prev && prev.id === targetId ? updated : prev));
+        setSiblingRoutes((prev) =>
+          prev.map((item) => {
+            if (item.id !== targetId) {
+              return item;
+            }
+            const nextItem: Route = {
+              ...item,
+              gradeFont: updated.gradeFont,
+              ...(updated.updatedAt ? { updatedAt: updated.updatedAt } : {}),
+            };
+            if (updated.secondaryGradeFont) {
+              nextItem.secondaryGradeFont = updated.secondaryGradeFont;
+            } else {
+              delete nextItem.secondaryGradeFont;
+            }
+            return nextItem;
+          })
+        );
+        setGradeModalVisible(false);
+        setDualGradeMode(false);
+        setDraftPrimaryGrade(null);
+        setDraftSecondaryGrade(null);
+        setActiveDraftSlot('primary');
+        void queueAndPushRouteProjectGrade(
+          targetId,
+          updated.gradeFont,
+          updated.secondaryGradeFont
+        )
+          .then(async (result) => {
+            if (!result.synced || !result.error) {
+              return;
+            }
+            const canonical = await getRouteWithSteps(targetId);
+            if (!canonical) {
+              return;
+            }
+            setRoute((prev) =>
+              prev && prev.id === targetId ? canonical : prev
+            );
+            setSiblingRoutes((prev) =>
+              prev.map((item) => {
+                if (item.id !== targetId) {
+                  return item;
+                }
+                const nextItem: Route = {
+                  ...item,
+                  gradeFont: canonical.gradeFont,
+                  ...(canonical.updatedAt
+                    ? { updatedAt: canonical.updatedAt }
+                    : {}),
+                };
+                if (canonical.secondaryGradeFont) {
+                  nextItem.secondaryGradeFont = canonical.secondaryGradeFont;
+                } else {
+                  delete nextItem.secondaryGradeFont;
+                }
+                return nextItem;
+              })
+            );
+          })
+          .catch(() => {});
+        void Haptics.notificationAsync(
+          Haptics.NotificationFeedbackType.Success
+        );
+      } catch (error) {
+        const message =
+          error instanceof Error
+            ? error.message
+            : 'Impossibile salvare il grado del progetto.';
+        Alert.alert('Errore salvataggio grado', message);
+      } finally {
+        setSavingProjectGrade(false);
+      }
+    },
+    [route, savingProjectGrade]
+  );
+
+  const handleToggleDualGradeMode = useCallback(() => {
+    void Haptics.selectionAsync();
+    setDualGradeMode((prev) => {
+      const next = !prev;
+      if (!next) {
+        setDraftPrimaryGrade(null);
+        setDraftSecondaryGrade(null);
+        setActiveDraftSlot('primary');
+      } else {
+        setActiveDraftSlot('primary');
+      }
+      return next;
+    });
+  }, []);
+
+  const handlePressProjectGradeTile = useCallback(
+    (pickedGrade: FontGrade) => {
+      if (!route || savingProjectGrade) {
+        return;
+      }
+      if (projectGradeMode === 'secondary_only') {
+        void handleSaveProjectGrade(
+          route.gradeFont,
+          pickedGrade === route.gradeFont ? undefined : pickedGrade
+        );
+        return;
+      }
+      if (projectGradeMode === 'primary_only') {
+        void handleSaveProjectGrade(
+          pickedGrade,
+          pickedGrade === route.secondaryGradeFont
+            ? undefined
+            : route.secondaryGradeFont
+        );
+        return;
+      }
+      if (projectGradeMode === 'giro_pure' && dualGradeMode) {
+        void Haptics.selectionAsync();
+        if (activeDraftSlot === 'primary') {
+          setDraftPrimaryGrade(pickedGrade);
+          if (draftSecondaryGrade === pickedGrade) {
+            setDraftSecondaryGrade(null);
+          }
+          setActiveDraftSlot('secondary');
+        } else {
+          if (pickedGrade === draftPrimaryGrade) {
+            setDraftSecondaryGrade(null);
+          } else {
+            setDraftSecondaryGrade(pickedGrade);
+          }
+        }
+        return;
+      }
+      void handleSaveProjectGrade(pickedGrade, undefined);
+    },
+    [
+      activeDraftSlot,
+      draftPrimaryGrade,
+      draftSecondaryGrade,
+      dualGradeMode,
+      handleSaveProjectGrade,
+      projectGradeMode,
+      route,
+      savingProjectGrade,
+    ]
+  );
+
+  const handleConfirmDualGrade = useCallback(() => {
+    if (!draftPrimaryGrade || savingProjectGrade) {
+      return;
+    }
+    const nextSecondary =
+      draftSecondaryGrade && draftSecondaryGrade !== draftPrimaryGrade
+        ? draftSecondaryGrade
+        : undefined;
+    void handleSaveProjectGrade(draftPrimaryGrade, nextSecondary);
+  }, [
+    draftPrimaryGrade,
+    draftSecondaryGrade,
+    handleSaveProjectGrade,
+    savingProjectGrade,
+  ]);
+
   const handleEdit = useCallback(() => {
     if (!route) {
       return;
@@ -604,12 +864,17 @@ export function RouteViewerScreen() {
     if (!route) {
       return;
     }
-    const buttons: AlertButton[] = [
-      {
-        text: 'Modifica',
-        onPress: handleEdit,
-      },
-    ];
+    const buttons: AlertButton[] = [];
+    if (canGrade) {
+      buttons.push({
+        text: 'Grada progetto',
+        onPress: handleOpenGradeModal,
+      });
+    }
+    buttons.push({
+      text: 'Modifica',
+      onPress: handleEdit,
+    });
     if (isAdmin) {
       buttons.push({
         text: 'Aggiungi a lista...',
@@ -641,9 +906,11 @@ export function RouteViewerScreen() {
     );
     Alert.alert('Opzioni tracciato', route.name, buttons);
   }, [
+    canGrade,
     handleConfirmDelete,
     handleEdit,
     handleExportPng,
+    handleOpenGradeModal,
     handleShareJson,
     isAdmin,
     route,
@@ -899,6 +1166,8 @@ export function RouteViewerScreen() {
               dimmingEnabled={dimmingEnabled}
               exporting={exporting}
               bottomInset={insets.bottom}
+              canGradeProject={canGrade}
+              onOpenGradeProject={handleOpenGradeModal}
               onToggleCompleted={() => {
                 void handleToggleCompleted();
               }}
@@ -940,6 +1209,229 @@ export function RouteViewerScreen() {
         routeName={route?.name}
         onClose={() => setAddToListVisible(false)}
       />
+
+      <Modal
+        visible={gradeModalVisible && Boolean(route)}
+        transparent
+        animationType="fade"
+        onRequestClose={handleCloseGradeModal}
+      >
+        <View style={styles.gradeModalBackdrop}>
+          <Pressable
+            style={StyleSheet.absoluteFill}
+            onPress={handleCloseGradeModal}
+            accessibilityRole="button"
+            accessibilityLabel="Chiudi finestra grado"
+          />
+          <View style={styles.gradeModalCard}>
+            <ScrollView
+              showsVerticalScrollIndicator={false}
+              contentContainerStyle={styles.gradeModalScrollContent}
+            >
+              <Text style={styles.gradeModalTitle}>
+              {projectGradeMode === 'secondary_only'
+                ? 'Grada 2° top'
+                : projectGradeMode === 'primary_only'
+                  ? 'Grada 1° top'
+                  : 'Grada Progetto'}
+            </Text>
+
+            <Text style={styles.gradeModalSubtitle}>
+              {projectGradeMode === 'secondary_only' && route
+                ? `1° grado: ${route.gradeFont} — tocca il 2° grado per salvare`
+                : projectGradeMode === 'primary_only' &&
+                    route?.secondaryGradeFont
+                  ? `2° grado: ${route.secondaryGradeFont} — tocca il 1° grado per salvare`
+                  : projectGradeMode === 'giro_pure' && dualGradeMode
+                    ? 'Seleziona 1° e 2° grado, poi tocca Salva grado'
+                    : 'Tocca il grado per salvare subito'}
+            </Text>
+
+            {projectGradeMode === 'giro_pure' ? (
+              <View style={styles.dualGradeControls}>
+                <Pressable
+                  onPress={handleToggleDualGradeMode}
+                  disabled={savingProjectGrade}
+                  accessibilityRole="switch"
+                  accessibilityState={{ checked: dualGradeMode }}
+                  accessibilityLabel="Aggiungi anche 2° grado"
+                  style={({ pressed }) => [
+                    styles.dualGradeToggleChip,
+                    dualGradeMode && styles.dualGradeToggleChipActive,
+                    pressed && styles.gradeModalPressed,
+                  ]}
+                >
+                  {dualGradeMode ? (
+                    <CheckIcon size={14} color="#FFFFFF" />
+                  ) : null}
+                  <Text
+                    style={[
+                      styles.dualGradeToggleText,
+                      dualGradeMode && styles.dualGradeToggleTextActive,
+                    ]}
+                  >
+                    + Aggiungi anche 2° grado
+                  </Text>
+                </Pressable>
+
+                {dualGradeMode ? (
+                  <View style={styles.dualSlotsRow}>
+                    <Pressable
+                      onPress={() => {
+                        void Haptics.selectionAsync();
+                        setActiveDraftSlot('primary');
+                      }}
+                      accessibilityRole="button"
+                      accessibilityState={{
+                        selected: activeDraftSlot === 'primary',
+                      }}
+                      style={({ pressed }) => [
+                        styles.dualSlotPill,
+                        activeDraftSlot === 'primary' &&
+                          styles.dualSlotPillActive,
+                        pressed && styles.gradeModalPressed,
+                      ]}
+                    >
+                      <Text style={styles.dualSlotLabel}>1° grado</Text>
+                      <Text
+                        style={[
+                          styles.dualSlotValue,
+                          draftPrimaryGrade
+                            ? { color: getGradeRangeColor(draftPrimaryGrade) }
+                            : styles.dualSlotPlaceholder,
+                        ]}
+                      >
+                        {draftPrimaryGrade ?? '—'}
+                      </Text>
+                    </Pressable>
+
+                    <Pressable
+                      onPress={() => {
+                        void Haptics.selectionAsync();
+                        setActiveDraftSlot('secondary');
+                      }}
+                      accessibilityRole="button"
+                      accessibilityState={{
+                        selected: activeDraftSlot === 'secondary',
+                      }}
+                      style={({ pressed }) => [
+                        styles.dualSlotPill,
+                        activeDraftSlot === 'secondary' &&
+                          styles.dualSlotPillActive,
+                        pressed && styles.gradeModalPressed,
+                      ]}
+                    >
+                      <Text style={styles.dualSlotLabel}>2° grado</Text>
+                      <Text
+                        style={[
+                          styles.dualSlotValue,
+                          draftSecondaryGrade
+                            ? { color: getGradeRangeColor(draftSecondaryGrade) }
+                            : styles.dualSlotPlaceholder,
+                        ]}
+                      >
+                        {draftSecondaryGrade ?? '—'}
+                      </Text>
+                    </Pressable>
+                  </View>
+                ) : null}
+              </View>
+            ) : null}
+
+            <View style={styles.gradeGrid}>
+              {GRADED_FONT_GRADES.map((grade) => {
+                const itemColor = getGradeRangeColor(grade);
+                const isSelectedPrimary =
+                  projectGradeMode === 'giro_pure' &&
+                  dualGradeMode &&
+                  draftPrimaryGrade === grade;
+                const isSelectedSecondary =
+                  projectGradeMode === 'giro_pure' &&
+                  dualGradeMode &&
+                  draftSecondaryGrade === grade;
+                const isSelected = isSelectedPrimary || isSelectedSecondary;
+                return (
+                  <Pressable
+                    key={grade}
+                    disabled={savingProjectGrade}
+                    onPress={() => handlePressProjectGradeTile(grade)}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Seleziona grado ${grade}`}
+                    accessibilityState={{ selected: isSelected }}
+                    style={({ pressed }) => [
+                      styles.gradeGridItem,
+                      isSelected
+                        ? {
+                            backgroundColor: itemColor,
+                            borderColor: itemColor,
+                          }
+                        : {
+                            backgroundColor: '#242934',
+                            borderColor: `${itemColor}66`,
+                          },
+                      savingProjectGrade && styles.gradeModalDisabled,
+                      pressed && !savingProjectGrade && styles.gradeModalPressed,
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.gradeGridText,
+                        isSelected
+                          ? styles.gradeGridTextActive
+                          : styles.gradeGridTextIdle,
+                      ]}
+                    >
+                      {grade}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+
+            {projectGradeMode === 'giro_pure' && dualGradeMode ? (
+              <Pressable
+                disabled={!draftPrimaryGrade || savingProjectGrade}
+                onPress={handleConfirmDualGrade}
+                accessibilityRole="button"
+                accessibilityLabel="Salva grado"
+                style={({ pressed }) => [
+                  styles.gradeModalSaveButton,
+                  (!draftPrimaryGrade || savingProjectGrade) &&
+                    styles.gradeModalDisabled,
+                  pressed &&
+                    draftPrimaryGrade &&
+                    !savingProjectGrade &&
+                    styles.gradeModalPressed,
+                ]}
+              >
+                <Text style={styles.gradeModalSaveText}>
+                  {savingProjectGrade
+                    ? 'Salvo...'
+                    : draftPrimaryGrade
+                      ? draftSecondaryGrade
+                        ? `Salva grado (${draftPrimaryGrade}-${draftSecondaryGrade})`
+                        : `Salva grado (${draftPrimaryGrade})`
+                      : 'Salva grado'}
+                </Text>
+              </Pressable>
+            ) : null}
+
+            <Pressable
+              disabled={savingProjectGrade}
+              onPress={handleCloseGradeModal}
+              accessibilityRole="button"
+              accessibilityLabel="Annulla"
+              style={({ pressed }) => [
+                styles.gradeModalCancelButton,
+                pressed && styles.gradeModalPressed,
+              ]}
+            >
+              <Text style={styles.gradeModalCancelText}>Annulla</Text>
+            </Pressable>
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
     </View>
   );
 }
@@ -1092,5 +1584,155 @@ const styles = StyleSheet.create({
     left: -10000,
     top: 0,
     width: 720,
+  },
+  gradeModalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0, 0, 0, 0.72)',
+    justifyContent: 'center',
+    padding: 20,
+  },
+  gradeModalCard: {
+    backgroundColor: '#181B22',
+    borderColor: '#2E3545',
+    borderRadius: 20,
+    borderWidth: 1,
+    maxHeight: '88%',
+    overflow: 'hidden',
+  },
+  gradeModalScrollContent: {
+    padding: 18,
+    gap: 12,
+  },
+  gradeModalTitle: {
+    color: '#FFFFFF',
+    fontSize: 18,
+    fontWeight: '800',
+    textAlign: 'center',
+  },
+  gradeModalSubtitle: {
+    color: '#9CA3AF',
+    fontSize: 13,
+    lineHeight: 18,
+    textAlign: 'center',
+  },
+  dualGradeControls: {
+    gap: 10,
+  },
+  dualGradeToggleChip: {
+    alignSelf: 'center',
+    minHeight: 36,
+    paddingHorizontal: 14,
+    paddingVertical: 7,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: '#384052',
+    backgroundColor: '#242934',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+  },
+  dualGradeToggleChipActive: {
+    borderColor: '#EC1C3E',
+    backgroundColor: 'rgba(236, 28, 62, 0.2)',
+  },
+  dualGradeToggleText: {
+    color: '#CBD5E1',
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  dualGradeToggleTextActive: {
+    color: '#FFFFFF',
+  },
+  dualSlotsRow: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  dualSlotPill: {
+    flex: 1,
+    minHeight: 48,
+    borderRadius: 12,
+    borderWidth: 1.5,
+    borderColor: '#363E50',
+    backgroundColor: '#242934',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 2,
+  },
+  dualSlotPillActive: {
+    borderColor: '#EC1C3E',
+    backgroundColor: '#2A2230',
+  },
+  dualSlotLabel: {
+    color: '#9CA3AF',
+    fontSize: 11,
+    fontWeight: '700',
+    textTransform: 'uppercase',
+    letterSpacing: 0.4,
+  },
+  dualSlotValue: {
+    fontSize: 16,
+    fontWeight: '900',
+    fontStyle: 'italic',
+  },
+  dualSlotPlaceholder: {
+    color: '#64748B',
+    fontStyle: 'normal',
+  },
+  gradeGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    justifyContent: 'center',
+  },
+  gradeGridItem: {
+    width: 58,
+    height: 44,
+    borderRadius: 12,
+    borderWidth: 1.5,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  gradeGridText: {
+    fontSize: 14,
+    fontWeight: '800',
+  },
+  gradeGridTextActive: {
+    color: '#FFFFFF',
+    fontStyle: 'italic',
+  },
+  gradeGridTextIdle: {
+    color: '#E5E7EB',
+  },
+  gradeModalSaveButton: {
+    minHeight: 46,
+    borderRadius: 12,
+    backgroundColor: '#EC1C3E',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 16,
+  },
+  gradeModalSaveText: {
+    color: '#FFFFFF',
+    fontSize: 15,
+    fontWeight: '800',
+  },
+  gradeModalCancelButton: {
+    minHeight: 40,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  gradeModalCancelText: {
+    color: '#9CA3AF',
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  gradeModalDisabled: {
+    opacity: 0.45,
+  },
+  gradeModalPressed: {
+    opacity: 0.78,
   },
 });

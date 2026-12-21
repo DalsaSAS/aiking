@@ -18,7 +18,7 @@ import Svg, {
 } from 'react-native-svg';
 
 import type { FontGrade } from '@/types/climbing';
-import { compareFontGrades, FONT_GRADES } from '@/utils/font-grades';
+import { compareFontGrades, GRADED_FONT_GRADES } from '@/utils/font-grades';
 
 export interface GradeRangeWheelProps {
   minGrade: FontGrade;
@@ -33,7 +33,7 @@ const BOX_WIDTH = 90;
 const BOX_HEIGHT = 82;
 const WHEEL_COLUMN_WIDTH = 136;
 
-const GRADE_ITEMS: FontGrade[] = [...FONT_GRADES];
+const GRADE_ITEMS: FontGrade[] = [...GRADED_FONT_GRADES];
 
 function clampIndex(index: number): number {
   return Math.max(0, Math.min(GRADE_ITEMS.length - 1, index));

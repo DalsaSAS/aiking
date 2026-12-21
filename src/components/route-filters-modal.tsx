@@ -222,6 +222,14 @@ export function RouteFiltersModal({
     }));
   }, []);
 
+  const handleToggleOnlyProjects = useCallback((nextValue: boolean) => {
+    void Haptics.selectionAsync();
+    setDraft((prev) => ({
+      ...prev,
+      onlyProjects: nextValue,
+    }));
+  }, []);
+
   const handleToggleSetter = useCallback((setterName: string) => {
     void Haptics.selectionAsync();
     const key = normalizeSetterKey(setterName);
@@ -354,14 +362,32 @@ export function RouteFiltersModal({
               showsVerticalScrollIndicator={false}
               contentContainerStyle={styles.scrollContent}
             >
-              <Text style={styles.gradeSectionLabel}>Filtra per grado</Text>
+              <Text
+                style={[
+                  styles.gradeSectionLabel,
+                  draft.onlyProjects && styles.gradeSectionLabelDisabled,
+                ]}
+              >
+                {draft.onlyProjects
+                  ? 'Filtra per grado (disattivato per Solo progetti)'
+                  : 'Filtra per grado'}
+              </Text>
 
-              <GradeRangeWheel
-                key={openCycle}
-                minGrade={draft.minGrade}
-                maxGrade={draft.maxGrade}
-                onChangeRange={handleChangeGradeRange}
-              />
+              <View
+                pointerEvents={draft.onlyProjects ? 'none' : 'auto'}
+                style={draft.onlyProjects ? styles.gradeWheelDisabled : undefined}
+                accessibilityElementsHidden={draft.onlyProjects}
+                importantForAccessibility={
+                  draft.onlyProjects ? 'no-hide-descendants' : 'auto'
+                }
+              >
+                <GradeRangeWheel
+                  key={openCycle}
+                  minGrade={draft.minGrade}
+                  maxGrade={draft.maxGrade}
+                  onChangeRange={handleChangeGradeRange}
+                />
+              </View>
 
               <View style={styles.sortCard}>
                 <Text style={styles.sortTitle}>Ordina per</Text>
@@ -500,7 +526,7 @@ export function RouteFiltersModal({
                   />
                 </View>
 
-                <View style={styles.switchRow}>
+                <View style={[styles.switchRow, styles.switchRowBorder]}>
                   <Pressable
                     onPress={() => handleToggleCreatedByMe(!draft.onlyCreatedByMe)}
                     style={styles.switchLabelPressable}
@@ -514,6 +540,23 @@ export function RouteFiltersModal({
                     thumbColor="#FFFFFF"
                     ios_backgroundColor={MUTED_PILL}
                     accessibilityLabel="Creati da me"
+                  />
+                </View>
+
+                <View style={styles.switchRow}>
+                  <Pressable
+                    onPress={() => handleToggleOnlyProjects(!draft.onlyProjects)}
+                    style={styles.switchLabelPressable}
+                  >
+                    <Text style={styles.switchLabel}>Solo progetti (?)</Text>
+                  </Pressable>
+                  <Switch
+                    value={draft.onlyProjects}
+                    onValueChange={handleToggleOnlyProjects}
+                    trackColor={{ false: MUTED_PILL, true: CRIMSON }}
+                    thumbColor="#FFFFFF"
+                    ios_backgroundColor={MUTED_PILL}
+                    accessibilityLabel="Solo progetti (?)"
                   />
                 </View>
               </View>
@@ -898,6 +941,12 @@ const styles = StyleSheet.create({
     color: TEXT_MUTED,
     fontSize: 14,
     fontWeight: '600',
+  },
+  gradeSectionLabelDisabled: {
+    color: '#6B7280',
+  },
+  gradeWheelDisabled: {
+    opacity: 0.36,
   },
   sortCard: {
     marginHorizontal: 14,

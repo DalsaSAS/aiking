@@ -23,6 +23,7 @@ import type {
   CloudMember,
   CloudRole,
   CloudSetter,
+  FontGrade,
   RouteList,
   RouteWithSteps,
 } from '@/types/climbing';
@@ -44,6 +45,7 @@ import {
   pushCloudListDelete,
   pushCloudListUpsert,
   pushCloudMemberRegister,
+  pushCloudProjectGrade,
   pushCloudRouteDelete,
   pushCloudRouteUpsert,
   pushCloudSecondaryWallDelete,
@@ -175,6 +177,10 @@ function isAuthorizationError(error: unknown): boolean {
     msg.includes('pin non valido') ||
     msg.includes('solo l\'admin') ||
     msg.includes('solo i tracciati creati da questo dispositivo') ||
+    msg.includes('già stato gradato') ||
+    msg.includes('solo il grado mancante') ||
+    msg.includes('tracciato non trovato') ||
+    msg.includes('seleziona un grado valido') ||
     msg.includes('42501')
   );
 }
@@ -234,6 +240,50 @@ async function flushPendingSyncQueue(): Promise<{
             continue;
           }
           await pushCloudRouteUpsert(settings.pin, settings.deviceId, fresh);
+          await removeSyncQueueItem(item.id);
+          pushed += 1;
+        } else if (item.action === 'grade') {
+          let payload: {
+            gradeFont: FontGrade;
+            secondaryGradeFont?: FontGrade;
+          } | null = null;
+          if (item.payloadJson) {
+            try {
+              const parsed = JSON.parse(item.payloadJson) as {
+                gradeFont?: FontGrade;
+                secondaryGradeFont?: FontGrade;
+              };
+              if (parsed && typeof parsed.gradeFont === 'string') {
+                payload = {
+                  gradeFont: parsed.gradeFont,
+                  ...(parsed.secondaryGradeFont
+                    ? { secondaryGradeFont: parsed.secondaryGradeFont }
+                    : {}),
+                };
+              }
+            } catch {
+              payload = null;
+            }
+          }
+          if (!payload) {
+            const fresh = await getRouteWithSteps(item.entityId);
+            if (!fresh) {
+              await removeSyncQueueItem(item.id);
+              continue;
+            }
+            payload = {
+              gradeFont: fresh.gradeFont,
+              ...(fresh.secondaryGradeFont
+                ? { secondaryGradeFont: fresh.secondaryGradeFont }
+                : {}),
+            };
+          }
+          await pushCloudProjectGrade(
+            settings.pin,
+            item.entityId,
+            payload.gradeFont,
+            payload.secondaryGradeFont
+          );
           await removeSyncQueueItem(item.id);
           pushed += 1;
         }
@@ -534,6 +584,42 @@ export async function queueAndPushRouteDelete(
     entityId: routeId,
     action: 'delete',
   });
+  return syncWithCloud(false);
+}
+
+export async function queueAndPushRouteProjectGrade(
+  routeId: string,
+  gradeFont: FontGrade,
+  secondaryGradeFont?: FontGrade
+): Promise<SyncResult> {
+  if (!isCloudConfigured()) {
+    return {
+      synced: false,
+      pushed: 0,
+      pulledRoutes: 0,
+      removedRoutes: 0,
+      pulledHolds: 0,
+      pendingCount: 0,
+    };
+  }
+  const queue = await listSyncQueue();
+  const hasPendingUpsert = queue.some(
+    (item) =>
+      item.entityType === 'route' &&
+      item.entityId === routeId &&
+      item.action === 'upsert'
+  );
+  if (!hasPendingUpsert) {
+    await enqueueSyncItem({
+      entityType: 'route',
+      entityId: routeId,
+      action: 'grade',
+      payloadJson: JSON.stringify({
+        gradeFont,
+        ...(secondaryGradeFont ? { secondaryGradeFont } : {}),
+      }),
+    });
+  }
   return syncWithCloud(false);
 }
 

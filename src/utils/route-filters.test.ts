@@ -104,6 +104,7 @@ describe('route-filters', () => {
         onlyFavorites: false,
         onlyCompleted: false,
         onlyCreatedByMe: false,
+        onlyProjects: false,
       });
     });
   });
@@ -131,6 +132,7 @@ describe('route-filters', () => {
       expect(countActiveRouteFilters(createFilters({ onlyFavorites: true }))).toBe(1);
       expect(countActiveRouteFilters(createFilters({ onlyCompleted: true }))).toBe(1);
       expect(countActiveRouteFilters(createFilters({ onlyCreatedByMe: true }))).toBe(1);
+      expect(countActiveRouteFilters(createFilters({ onlyProjects: true }))).toBe(1);
 
       expect(
         countActiveRouteFilters(
@@ -145,9 +147,10 @@ describe('route-filters', () => {
             onlyFavorites: true,
             onlyCompleted: true,
             onlyCreatedByMe: true,
+            onlyProjects: true,
           })
         )
-      ).toBe(8);
+      ).toBe(9);
     });
   });
 
@@ -430,6 +433,132 @@ describe('route-filters', () => {
         }
       );
       expect(combined.map((r) => r.id)).toEqual(['r1', 'r3']);
+    });
+  });
+
+  describe('project ("?") grade filtering and sorting', () => {
+    const ROUTES_WITH_PROJECTS: Route[] = [
+      ...SAMPLE_ROUTES,
+      {
+        id: 'p1',
+        type: 'boulder',
+        name: 'Progetto Vecchio',
+        gradeFont: '?',
+        footRule: 'obligated',
+        setterName: 'Lorenzo',
+        createdAt: '2026-01-06T10:00:00.000Z',
+      },
+      {
+        id: 'p2',
+        type: 'boulder',
+        name: 'Progetto Nuovo',
+        gradeFont: '?',
+        footRule: 'obligated',
+        setterName: 'Marco',
+        createdAt: '2026-01-08T10:00:00.000Z',
+      },
+      {
+        id: 'p3',
+        type: 'giro',
+        name: 'Progetto Doppio 6C-?',
+        gradeFont: '6C',
+        secondaryGradeFont: '?',
+        footRule: 'free',
+        setterName: 'Lorenzo',
+        createdAt: '2026-01-07T10:00:00.000Z',
+      },
+      {
+        id: 'p4',
+        type: 'giro',
+        name: 'Progetto Doppio 7A-?',
+        gradeFont: '7A',
+        secondaryGradeFont: '?',
+        footRule: 'free',
+        setterName: 'Anna',
+        createdAt: '2026-01-09T10:00:00.000Z',
+      },
+    ];
+
+    it('includes "?" projects when default full range (4..8C+) is active and onlyProjects is false', () => {
+      const result = applyRouteFilters(ROUTES_WITH_PROJECTS, DEFAULT_ROUTE_FILTERS);
+      expect(result.map((r) => r.id)).toEqual([
+        'p4',
+        'p2',
+        'p3',
+        'p1',
+        'r4',
+        'r5',
+        'r2',
+        'r3',
+        'r1',
+      ]);
+    });
+
+    it('filters only project routes (including dual-top with "?") when onlyProjects is true, ignoring numeric grade range', () => {
+      const result = applyRouteFilters(
+        ROUTES_WITH_PROJECTS,
+        createFilters({
+          minGrade: '6A',
+          maxGrade: '6B',
+          onlyProjects: true,
+        })
+      );
+      expect(result.map((r) => r.id)).toEqual(['p4', 'p2', 'p3', 'p1']);
+    });
+
+    it('excludes pure "?" routes on a narrowed numeric range while keeping graded-plus-"?" routes whose graded top is in range', () => {
+      const result = applyRouteFilters(
+        ROUTES_WITH_PROJECTS,
+        createFilters({
+          minGrade: '6A',
+          maxGrade: '7A',
+          onlyProjects: false,
+        })
+      );
+      expect(result.map((r) => r.id)).toEqual([
+        'p4',
+        'p3',
+        'r4',
+        'r2',
+        'r3',
+        'r1',
+      ]);
+      expect(result.map((r) => r.id)).not.toContain('p1');
+      expect(result.map((r) => r.id)).not.toContain('p2');
+    });
+
+    it('sorts pure "?" routes at the very bottom for both easiest and hardest, tie-breaking by newest createdAt', () => {
+      const easiest = applyRouteFilters(
+        ROUTES_WITH_PROJECTS,
+        createFilters({ sortBy: 'easiest' })
+      );
+      expect(easiest.map((r) => r.id)).toEqual([
+        'r4',
+        'r1',
+        'r2',
+        'p3',
+        'r3',
+        'p4',
+        'r5',
+        'p2',
+        'p1',
+      ]);
+
+      const hardest = applyRouteFilters(
+        ROUTES_WITH_PROJECTS,
+        createFilters({ sortBy: 'hardest' })
+      );
+      expect(hardest.map((r) => r.id)).toEqual([
+        'r5',
+        'p4',
+        'p3',
+        'r3',
+        'r2',
+        'r4',
+        'r1',
+        'p2',
+        'p1',
+      ]);
     });
   });
 });

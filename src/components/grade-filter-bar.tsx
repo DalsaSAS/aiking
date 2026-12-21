@@ -4,7 +4,11 @@ import { Pressable, ScrollView, StyleSheet, Text } from 'react-native';
 
 import { useThemeColors } from '@/theme';
 import type { FontGrade } from '@/types/climbing';
-import { FONT_GRADES, getGradeRangeColor } from '@/utils/font-grades';
+import {
+  FONT_GRADES,
+  getGradeRangeColor,
+  isProjectGrade,
+} from '@/utils/font-grades';
 
 export interface GradeFilterBarProps {
   selectedGrade: FontGrade | null;
@@ -73,7 +77,11 @@ export const GradeFilterBar = React.memo(function GradeFilterBar({
             onPress={() => handleSelect(grade)}
             hitSlop={{ top: 6, bottom: 6 }}
             accessibilityRole="button"
-            accessibilityLabel={`Filtra grado ${grade}`}
+            accessibilityLabel={
+              isProjectGrade(grade)
+                ? 'Filtra progetti (?)'
+                : `Filtra grado ${grade}`
+            }
             accessibilityState={{ selected: isSelected }}
             style={({ pressed }) => [
               styles.chip,

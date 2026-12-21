@@ -43,6 +43,7 @@ import type {
   RouteType,
   Wall,
 } from '@/types/climbing';
+import { PROJECT_GRADE } from '@/utils/font-grades';
 import {
   applyRouteFilters,
   countActiveRouteFilters,
@@ -374,8 +375,11 @@ export function RouteListScreen({ type }: RouteListScreenProps) {
     ]
   );
 
-  const cardFilterGrade =
-    filters.minGrade === filters.maxGrade ? filters.minGrade : null;
+  const cardFilterGrade = filters.onlyProjects
+    ? PROJECT_GRADE
+    : filters.minGrade === filters.maxGrade
+      ? filters.minGrade
+      : null;
   const cardFilterSetter =
     filters.setters.length === 1 ? filters.setters[0] : null;
 
@@ -458,7 +462,9 @@ export function RouteListScreen({ type }: RouteListScreenProps) {
 
   const activeFilterSummary = useMemo(() => {
     const parts: string[] = [];
-    if (
+    if (filters.onlyProjects) {
+      parts.push('Solo progetti (?)');
+    } else if (
       filters.minGrade !== DEFAULT_ROUTE_FILTERS.minGrade ||
       filters.maxGrade !== DEFAULT_ROUTE_FILTERS.maxGrade
     ) {
