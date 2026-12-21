@@ -10,6 +10,7 @@ import {
   WALL_STORAGE_DIR,
 } from '@/constants';
 import type {
+  CloudMember,
   CloudRole,
   CloudSettings,
   FontGrade,
@@ -19,6 +20,7 @@ import type {
   MatchRule,
   NormalizedPoint,
   Route,
+  RouteList,
   RouteStep,
   RouteType,
   RouteWithSteps,
@@ -30,6 +32,7 @@ import type {
   Wall,
   WallBackupPayload,
 } from '@/types/climbing';
+import { normalizeRouteListIds } from '@/cloud/permissions';
 import {
   parseSingleRoute,
   parseWallBackup,
@@ -84,6 +87,21 @@ interface RouteStepRow {
   limb: StepLimb;
   match_rule: MatchRule;
   note: string | null;
+}
+
+interface RouteListRow {
+  id: string;
+  name: string;
+  route_ids_json: string;
+  created_at: string;
+  updated_at: string;
+}
+
+interface CloudMemberRow {
+  device_id: string;
+  display_name: string;
+  role: Exclude<CloudRole, 'viewer'>;
+  last_seen_at: string;
 }
 
 function createId(): string {
@@ -152,6 +170,39 @@ function mapRouteStepRow(row: RouteStepRow): RouteStep {
     limb: row.limb,
     matchRule: row.match_rule,
     ...(row.note !== null ? { note: row.note } : {}),
+  };
+}
+
+function parseRouteIdsJson(raw: string): string[] {
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) {
+      return [];
+    }
+    return normalizeRouteListIds(
+      parsed.filter((item): item is string => typeof item === 'string')
+    );
+  } catch {
+    return [];
+  }
+}
+
+function mapRouteListRow(row: RouteListRow): RouteList {
+  return {
+    id: row.id,
+    name: row.name,
+    routeIds: parseRouteIdsJson(row.route_ids_json),
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+function mapCloudMemberRow(row: CloudMemberRow): CloudMember {
+  return {
+    deviceId: row.device_id,
+    displayName: row.display_name,
+    role: row.role === 'admin' ? 'admin' : 'friend',
+    lastSeenAt: row.last_seen_at,
   };
 }
 
@@ -431,6 +482,102 @@ export async function listRoutes(
 
   const routes = rows.map(mapRouteRow);
   return filterRoutesByGradeAndQuery(routes, gradeFilter, searchQuery, setterFilter);
+}
+
+export async function listAllRoutes(): Promise<Route[]> {
+  return listRoutes();
+}
+
+export async function listRouteLists(): Promise<RouteList[]> {
+  const db = await getDatabase();
+  const rows = await db.getAllAsync<RouteListRow>(
+    'SELECT id, name, route_ids_json, created_at, updated_at FROM route_lists ORDER BY updated_at DESC'
+  );
+  return rows.map(mapRouteListRow);
+}
+
+export async function getRouteList(id: string): Promise<RouteList | null> {
+  const db = await getDatabase();
+  const row = await db.getFirstAsync<RouteListRow>(
+    'SELECT id, name, route_ids_json, created_at, updated_at FROM route_lists WHERE id = ?',
+    [id]
+  );
+  return row ? mapRouteListRow(row) : null;
+}
+
+export async function saveRouteList(input: {
+  id?: string;
+  name: string;
+  routeIds: string[];
+  createdAt?: string;
+}): Promise<RouteList> {
+  const trimmedName = input.name.trim();
+  if (!trimmedName) {
+    throw new Error('Il nome della lista non può essere vuoto.');
+  }
+  const dedupedRouteIds = normalizeRouteListIds(input.routeIds);
+  const listId = input.id?.trim() || createId();
+  const nowIso = new Date().toISOString();
+
+  return withDbTransaction(async (db) => {
+    const existing = await db.getFirstAsync<{ created_at: string }>(
+      'SELECT created_at FROM route_lists WHERE id = ?',
+      [listId]
+    );
+    const createdAt = input.createdAt ?? existing?.created_at ?? nowIso;
+
+    await db.runAsync(
+      `INSERT INTO route_lists (id, name, route_ids_json, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET
+         name = excluded.name,
+         route_ids_json = excluded.route_ids_json,
+         updated_at = excluded.updated_at`,
+      [listId, trimmedName, JSON.stringify(dedupedRouteIds), createdAt, nowIso]
+    );
+
+    return {
+      id: listId,
+      name: trimmedName,
+      routeIds: dedupedRouteIds,
+      createdAt,
+      updatedAt: nowIso,
+    };
+  });
+}
+
+export async function deleteRouteList(id: string): Promise<void> {
+  const db = await getDatabase();
+  await db.runAsync('DELETE FROM route_lists WHERE id = ?', [id]);
+}
+
+export async function listCloudMembers(): Promise<CloudMember[]> {
+  const db = await getDatabase();
+  const rows = await db.getAllAsync<CloudMemberRow>(
+    'SELECT device_id, display_name, role, last_seen_at FROM cloud_members ORDER BY last_seen_at DESC'
+  );
+  return rows.map(mapCloudMemberRow);
+}
+
+export async function upsertLocalCloudMember(
+  member: CloudMember
+): Promise<void> {
+  const deviceId = member.deviceId.trim();
+  if (!deviceId) {
+    return;
+  }
+  const displayName =
+    member.displayName.trim() || (member.role === 'admin' ? 'Admin' : 'Amico');
+  const db = await getDatabase();
+  await db.runAsync(
+    `INSERT INTO cloud_members (device_id, display_name, role, last_seen_at)
+     VALUES (?, ?, ?, ?)
+     ON CONFLICT(device_id) DO UPDATE SET
+       display_name = excluded.display_name,
+       role = excluded.role,
+       last_seen_at = excluded.last_seen_at`,
+    [deviceId, displayName, member.role, member.lastSeenAt]
+  );
 }
 
 export async function getRouteWithSteps(id: string): Promise<RouteWithSteps | null> {
@@ -1165,6 +1312,11 @@ export interface CloudPullBatch {
     route: RouteWithSteps;
     deletedAt: string | null;
   }>;
+  lists?: Array<{
+    list: RouteList;
+    deletedAt: string | null;
+  }>;
+  members?: CloudMember[];
 }
 
 export async function applyCloudPullBatch(
@@ -1202,6 +1354,11 @@ export async function applyCloudPullBatch(
       const pendingRouteIds = new Set(
         pendingRows
           .filter((r) => r.entity_type === 'route')
+          .map((r) => r.entity_id)
+      );
+      const pendingListIds = new Set(
+        pendingRows
+          .filter((r) => r.entity_type === 'list')
           .map((r) => r.entity_id)
       );
       const hasPendingHolds = pendingRows.some((r) => r.entity_type === 'holds');
@@ -1341,6 +1498,57 @@ export async function applyCloudPullBatch(
           sanitizedSteps
         );
         appliedRoutes += 1;
+      }
+
+      // 4. Apply route lists (skip items with pending local sync queue edits)
+      if (batch.lists) {
+        for (const entry of batch.lists) {
+          const listId = entry.list.id;
+          if (pendingListIds.has(listId)) {
+            continue;
+          }
+          if (entry.deletedAt) {
+            await db.runAsync('DELETE FROM route_lists WHERE id = ?', [listId]);
+            continue;
+          }
+          const dedupedIds = normalizeRouteListIds(entry.list.routeIds);
+          await db.runAsync(
+            `INSERT INTO route_lists (id, name, route_ids_json, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?)
+             ON CONFLICT(id) DO UPDATE SET
+               name = excluded.name,
+               route_ids_json = excluded.route_ids_json,
+               updated_at = excluded.updated_at`,
+            [
+              listId,
+              entry.list.name.trim(),
+              JSON.stringify(dedupedIds),
+              entry.list.createdAt,
+              entry.list.updatedAt,
+            ]
+          );
+        }
+      }
+
+      // 5. Apply cloud members (replace active members snapshot from cloud)
+      if (batch.members !== undefined) {
+        await db.runAsync('DELETE FROM cloud_members');
+        for (const member of batch.members) {
+          const deviceId = member.deviceId.trim();
+          if (!deviceId) continue;
+          const displayName =
+            member.displayName.trim() ||
+            (member.role === 'admin' ? 'Admin' : 'Amico');
+          await db.runAsync(
+            `INSERT INTO cloud_members (device_id, display_name, role, last_seen_at)
+             VALUES (?, ?, ?, ?)
+             ON CONFLICT(device_id) DO UPDATE SET
+               display_name = excluded.display_name,
+               role = excluded.role,
+               last_seen_at = excluded.last_seen_at`,
+            [deviceId, displayName, member.role, member.lastSeenAt]
+          );
+        }
       }
     });
 

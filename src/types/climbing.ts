@@ -92,8 +92,25 @@ export interface CloudSettings {
   lastSyncedAt: string | null;
 }
 
-export type SyncEntityType = 'route' | 'wall' | 'holds';
+export type SyncEntityType = 'route' | 'wall' | 'holds' | 'list';
 export type SyncActionType = 'upsert' | 'delete' | 'replace';
+
+export type SyncQueueOperation = 'list_upsert' | 'list_delete';
+
+export interface RouteList {
+  id: string;
+  name: string;
+  routeIds: string[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CloudMember {
+  deviceId: string;
+  displayName: string;
+  role: Exclude<CloudRole, 'viewer'>;
+  lastSeenAt: string;
+}
 
 export interface SyncQueueItem {
   id: string;

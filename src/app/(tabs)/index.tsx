@@ -1,6 +1,6 @@
 import React from 'react';
-import { RouteListScreen } from '@/screens/route-list';
+import { HomeScreen } from '@/screens/home';
 
-export default function BoulderTabRoute() {
-  return <RouteListScreen type="boulder" />;
+export default function HomeTabRoute() {
+  return <HomeScreen />;
 }

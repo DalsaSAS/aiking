@@ -1,6 +1,11 @@
 import React from 'react';
 import { Tabs } from 'expo-router/js-tabs';
-import { BoulderIcon, GiroIcon, WallIcon } from '@/screens/shared/icons';
+import {
+  BoulderIcon,
+  GiroIcon,
+  HomeIcon,
+  WallIcon,
+} from '@/screens/shared/icons';
 import { useThemeColors } from '@/theme';
 
 export default function TabsLayout() {
@@ -35,6 +40,14 @@ export default function TabsLayout() {
     >
       <Tabs.Screen
         name="index"
+        options={{
+          title: 'Home',
+          tabBarLabel: 'Home',
+          tabBarIcon: ({ color, size }) => <HomeIcon color={color} size={size} />,
+        }}
+      />
+      <Tabs.Screen
+        name="boulder"
         options={{
           title: 'Boulder',
           tabBarLabel: 'Boulder',

@@ -122,6 +122,9 @@ export default function RootLayout() {
           ) : (
             <Stack screenOptions={{ headerShown: false }}>
               <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+              <Stack.Screen name="collection" options={{ headerShown: false }} />
+              <Stack.Screen name="lists" options={{ headerShown: false }} />
+              <Stack.Screen name="list-detail" options={{ headerShown: false }} />
               <Stack.Screen
                 name="wall-mapper"
                 options={{

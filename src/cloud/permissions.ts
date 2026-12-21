@@ -46,6 +46,40 @@ export function canManageWallAndHolds(
   return settings.role === 'admin';
 }
 
+export function canManageLists(
+  settings: Pick<CloudSettings, 'role'>,
+  cloudEnabled: boolean
+): boolean {
+  if (!cloudEnabled) {
+    return true;
+  }
+  return settings.role === 'admin';
+}
+
+export function resolveMemberDisplayName(
+  defaultSetterName: string | null | undefined,
+  role: Exclude<CloudRole, 'viewer'>
+): string {
+  const trimmed = defaultSetterName?.trim();
+  if (trimmed) {
+    return trimmed;
+  }
+  return role === 'admin' ? 'Admin' : 'Amico';
+}
+
+export function normalizeRouteListIds(routeIds: ReadonlyArray<string>): string[] {
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const rawId of routeIds) {
+    if (typeof rawId !== 'string') continue;
+    const trimmed = rawId.trim();
+    if (!trimmed || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    result.push(trimmed);
+  }
+  return result;
+}
+
 export function computeMaxUpdatedAt(
   timestamps: ReadonlyArray<string | null | undefined>,
   fallback: string | null

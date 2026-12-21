@@ -6,12 +6,15 @@ import {
   WALL_PRIMARY_ID,
   WALL_SECONDARY_ID,
 } from '@/constants';
+import { normalizeRouteListIds } from '@/cloud/permissions';
 import type {
+  CloudMember,
   CloudSettings,
   FontGrade,
   Hold,
   HoldGeometry,
   Route,
+  RouteList,
   RouteStep,
   RouteType,
   RouteWithSteps,
@@ -101,6 +104,11 @@ export interface CloudPullBatch {
     route: RouteWithSteps;
     deletedAt: string | null;
   }>;
+  lists?: Array<{
+    list: RouteList;
+    deletedAt: string | null;
+  }>;
+  members?: CloudMember[];
 }
 
 export async function getWall(): Promise<Wall | null> {
@@ -257,6 +265,87 @@ export async function listRoutes(
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
     .map(({ steps: _steps, ...route }) => route);
   return filterRoutesByGradeAndQuery(base, gradeFilter, searchQuery, setterFilter);
+}
+
+export async function listAllRoutes(): Promise<Route[]> {
+  return listRoutes();
+}
+
+export async function listRouteLists(): Promise<RouteList[]> {
+  const state = await getWebState();
+  return [...state.routeLists].sort((a, b) =>
+    b.updatedAt.localeCompare(a.updatedAt)
+  );
+}
+
+export async function getRouteList(id: string): Promise<RouteList | null> {
+  const state = await getWebState();
+  return state.routeLists.find((l) => l.id === id) ?? null;
+}
+
+export async function saveRouteList(input: {
+  id?: string;
+  name: string;
+  routeIds: string[];
+  createdAt?: string;
+}): Promise<RouteList> {
+  const trimmedName = input.name.trim();
+  if (!trimmedName) {
+    throw new Error('Il nome della lista non può essere vuoto.');
+  }
+  const state = await getWebState();
+  const listId = input.id?.trim() || createId();
+  const nowIso = new Date().toISOString();
+  const existing = state.routeLists.find((l) => l.id === listId);
+
+  const saved: RouteList = {
+    id: listId,
+    name: trimmedName,
+    routeIds: normalizeRouteListIds(input.routeIds),
+    createdAt: input.createdAt ?? existing?.createdAt ?? nowIso,
+    updatedAt: nowIso,
+  };
+
+  const nextLists = existing
+    ? state.routeLists.map((l) => (l.id === listId ? saved : l))
+    : [saved, ...state.routeLists];
+  await persistWebState({ ...state, routeLists: nextLists });
+  return saved;
+}
+
+export async function deleteRouteList(id: string): Promise<void> {
+  const state = await getWebState();
+  const nextLists = state.routeLists.filter((l) => l.id !== id);
+  await persistWebState({ ...state, routeLists: nextLists });
+}
+
+export async function listCloudMembers(): Promise<CloudMember[]> {
+  const state = await getWebState();
+  return [...state.cloudMembers].sort((a, b) =>
+    b.lastSeenAt.localeCompare(a.lastSeenAt)
+  );
+}
+
+export async function upsertLocalCloudMember(
+  member: CloudMember
+): Promise<void> {
+  const deviceId = member.deviceId.trim();
+  if (!deviceId) {
+    return;
+  }
+  const state = await getWebState();
+  const normalized: CloudMember = {
+    deviceId,
+    displayName:
+      member.displayName.trim() || (member.role === 'admin' ? 'Admin' : 'Amico'),
+    role: member.role,
+    lastSeenAt: member.lastSeenAt,
+  };
+  const exists = state.cloudMembers.some((m) => m.deviceId === deviceId);
+  const nextMembers = exists
+    ? state.cloudMembers.map((m) => (m.deviceId === deviceId ? normalized : m))
+    : [normalized, ...state.cloudMembers];
+  await persistWebState({ ...state, cloudMembers: nextMembers });
 }
 
 export async function getRouteWithSteps(
@@ -602,6 +691,11 @@ export async function applyCloudPullBatch(
       .filter((q) => q.entityType === 'route')
       .map((q) => q.entityId)
   );
+  const pendingListIds = new Set(
+    state.syncQueue
+      .filter((q) => q.entityType === 'list')
+      .map((q) => q.entityId)
+  );
   const hasPendingHolds = state.syncQueue.some((q) => q.entityType === 'holds');
 
   // 1. Walls
@@ -672,6 +766,47 @@ export async function applyCloudPullBatch(
     appliedRoutes += 1;
   }
 
+  // 4. Route lists
+  const listMap = new Map(state.routeLists.map((l) => [l.id, l]));
+  if (batch.lists) {
+    for (const entry of batch.lists) {
+      const id = entry.list.id;
+      if (pendingListIds.has(id)) {
+        continue;
+      }
+      if (entry.deletedAt) {
+        listMap.delete(id);
+        continue;
+      }
+      listMap.set(id, {
+        ...entry.list,
+        name: entry.list.name.trim(),
+        routeIds: normalizeRouteListIds(entry.list.routeIds),
+      });
+    }
+  }
+
+  // 5. Cloud members
+  let nextMembers = state.cloudMembers;
+  if (batch.members !== undefined) {
+    const memberMap = new Map<string, CloudMember>();
+    for (const member of batch.members) {
+      const deviceId = member.deviceId.trim();
+      if (!deviceId) continue;
+      memberMap.set(deviceId, {
+        deviceId,
+        displayName:
+          member.displayName.trim() ||
+          (member.role === 'admin' ? 'Admin' : 'Amico'),
+        role: member.role,
+        lastSeenAt: member.lastSeenAt,
+      });
+    }
+    nextMembers = Array.from(memberMap.values()).sort((a, b) =>
+      b.lastSeenAt.localeCompare(a.lastSeenAt)
+    );
+  }
+
   await persistWebState({
     ...state,
     walls: Array.from(wallMap.values()).sort((a, b) => a.id - b.id),
@@ -679,6 +814,10 @@ export async function applyCloudPullBatch(
     routes: Array.from(routeMap.values()).sort((a, b) =>
       b.createdAt.localeCompare(a.createdAt)
     ),
+    routeLists: Array.from(listMap.values()).sort((a, b) =>
+      b.updatedAt.localeCompare(a.updatedAt)
+    ),
+    cloudMembers: nextMembers,
   });
 
   return { appliedRoutes, removedRoutes, appliedHolds };

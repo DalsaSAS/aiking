@@ -1,9 +1,12 @@
 import { describe, expect, it } from '@jest/globals';
 import {
   canCreateRoute,
+  canManageLists,
   canManageWallAndHolds,
   canModifyRoute,
   computeMaxUpdatedAt,
+  normalizeRouteListIds,
+  resolveMemberDisplayName,
 } from './permissions';
 
 describe('cloud permissions and sync cursor helpers', () => {
@@ -12,6 +15,7 @@ describe('cloud permissions and sync cursor helpers', () => {
     expect(canCreateRoute(viewer, false)).toBe(true);
     expect(canModifyRoute({ ownerDeviceId: 'dev-2' }, viewer, false)).toBe(true);
     expect(canManageWallAndHolds(viewer, false)).toBe(true);
+    expect(canManageLists(viewer, false)).toBe(true);
   });
 
   it('enforces viewer / friend / admin permissions when cloud is active', () => {
@@ -32,6 +36,26 @@ describe('cloud permissions and sync cursor helpers', () => {
     expect(canManageWallAndHolds(viewer, true)).toBe(false);
     expect(canManageWallAndHolds(friend, true)).toBe(false);
     expect(canManageWallAndHolds(admin, true)).toBe(true);
+
+    expect(canManageLists(viewer, true)).toBe(false);
+    expect(canManageLists(friend, true)).toBe(false);
+    expect(canManageLists(admin, true)).toBe(true);
+  });
+
+  it('resolves cloud member display name with role fallbacks', () => {
+    expect(resolveMemberDisplayName('  Lorenzo  ', 'admin')).toBe('Lorenzo');
+    expect(resolveMemberDisplayName('Marco', 'friend')).toBe('Marco');
+    expect(resolveMemberDisplayName('   ', 'admin')).toBe('Admin');
+    expect(resolveMemberDisplayName('', 'friend')).toBe('Amico');
+    expect(resolveMemberDisplayName(undefined, 'friend')).toBe('Amico');
+    expect(resolveMemberDisplayName(null, 'admin')).toBe('Admin');
+  });
+
+  it('deduplicates and trims route list IDs while preserving order', () => {
+    expect(
+      normalizeRouteListIds(['r1', ' r2 ', 'r1', '', '   ', 'r3', 'r2'])
+    ).toEqual(['r1', 'r2', 'r3']);
+    expect(normalizeRouteListIds([])).toEqual([]);
   });
 
   it('computes the latest valid ISO timestamp cursor', () => {

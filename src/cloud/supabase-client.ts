@@ -4,6 +4,7 @@ import type {
   FootRule,
   Hold,
   HoldGeometry,
+  RouteList,
   RouteStep,
   RouteType,
   RouteWithSteps,
@@ -51,6 +52,22 @@ export interface CloudRouteRow {
   created_at: string;
   updated_at: string;
   deleted_at: string | null;
+}
+
+export interface CloudListRow {
+  id: string;
+  name: string;
+  route_ids_json: string[];
+  created_at: string;
+  updated_at: string;
+  deleted_at: string | null;
+}
+
+export interface CloudMemberRow {
+  device_id: string;
+  display_name: string;
+  role: Exclude<CloudRole, 'viewer'>;
+  last_seen_at: string;
 }
 
 const DEFAULT_TIMEOUT_MS = 15000;
@@ -281,4 +298,78 @@ export async function pushCloudHoldsReplace(
     },
     UPLOAD_TIMEOUT_MS
   );
+}
+
+export async function fetchCloudLists(
+  since?: string | null
+): Promise<CloudListRow[]> {
+  const filter = since
+    ? `&updated_at=gt.${encodeURIComponent(since)}`
+    : '';
+  return fetchJson<CloudListRow[]>(
+    `/rest/v1/cloud_lists?select=id,name,route_ids_json,created_at,updated_at,deleted_at&order=updated_at.desc${filter}`
+  );
+}
+
+export async function pushCloudListUpsert(
+  pin: string,
+  list: RouteList
+): Promise<{ id: string; updatedAt: string }> {
+  return fetchJson<{ id: string; updatedAt: string }>(
+    '/rest/v1/rpc/upsert_cloud_list',
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        p_pin: pin,
+        p_list: list,
+      }),
+    }
+  );
+}
+
+export async function pushCloudListDelete(
+  pin: string,
+  listId: string
+): Promise<{ id: string; deletedAt: string }> {
+  return fetchJson<{ id: string; deletedAt: string }>(
+    '/rest/v1/rpc/delete_cloud_list',
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        p_pin: pin,
+        p_list_id: listId,
+      }),
+    }
+  );
+}
+
+export async function fetchCloudMembers(): Promise<CloudMemberRow[]> {
+  return fetchJson<CloudMemberRow[]>(
+    '/rest/v1/cloud_members?select=device_id,display_name,role,last_seen_at&order=last_seen_at.desc'
+  );
+}
+
+export async function pushCloudMemberRegister(
+  pin: string,
+  deviceId: string,
+  displayName: string
+): Promise<{
+  deviceId: string;
+  displayName: string;
+  role: Exclude<CloudRole, 'viewer'>;
+  lastSeenAt: string;
+}> {
+  return fetchJson<{
+    deviceId: string;
+    displayName: string;
+    role: Exclude<CloudRole, 'viewer'>;
+    lastSeenAt: string;
+  }>('/rest/v1/rpc/register_cloud_member', {
+    method: 'POST',
+    body: JSON.stringify({
+      p_pin: pin,
+      p_device_id: deviceId,
+      p_display_name: displayName,
+    }),
+  });
 }

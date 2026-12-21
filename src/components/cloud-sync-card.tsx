@@ -15,6 +15,7 @@ import { CLOUD_ROLE_LABELS } from '@/cloud/permissions';
 import {
   authenticateCloudPin,
   publishAllLocalDataToCloud,
+  registerCurrentMemberInCloud,
   syncWithCloud,
 } from '@/cloud/sync-service';
 import { saveCloudSettingsPatch } from '@/db/repository';
@@ -83,6 +84,7 @@ export function CloudSyncCard({
     }
     try {
       await saveCloudSettingsPatch({ defaultSetterName: trimmed });
+      void registerCurrentMemberInCloud();
       await Haptics.selectionAsync();
       await onSettingsUpdated();
     } catch (error) {
@@ -110,6 +112,7 @@ export function CloudSyncCard({
         return;
       }
       setPinDraft('');
+      void registerCurrentMemberInCloud();
       await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       await syncWithCloud(false);
       await onSettingsUpdated();

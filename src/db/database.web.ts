@@ -1,7 +1,9 @@
 import { WALL_LEFT_ID, WALL_PRIMARY_ID, WALL_SECONDARY_ID } from '@/constants';
 import type {
+  CloudMember,
   CloudSettings,
   Hold,
+  RouteList,
   RouteWithSteps,
   SyncQueueItem,
   Wall,
@@ -13,6 +15,8 @@ export interface WebStoreState {
   walls: Wall[];
   holds: Hold[];
   routes: RouteWithSteps[];
+  routeLists: RouteList[];
+  cloudMembers: CloudMember[];
   cloudSettings: CloudSettings;
   syncQueue: SyncQueueItem[];
   seededLeftWallV1?: boolean;
@@ -100,6 +104,8 @@ function buildSeedState(): WebStoreState {
     walls,
     holds,
     routes,
+    routeLists: [],
+    cloudMembers: [],
     cloudSettings: {
       deviceId: createId(),
       pin: '',
@@ -203,6 +209,7 @@ export async function getWebState(): Promise<WebStoreState> {
     initPromise = (async () => {
       const existing = await readFromStorage();
       if (existing) {
+        let migrated = false;
         if (!existing.cloudSettings?.deviceId) {
           existing.cloudSettings = {
             deviceId: createId(),
@@ -211,9 +218,19 @@ export async function getWebState(): Promise<WebStoreState> {
             defaultSetterName: '',
             lastSyncedAt: null,
           };
+          migrated = true;
         }
         if (!Array.isArray(existing.syncQueue)) {
           existing.syncQueue = [];
+          migrated = true;
+        }
+        if (!Array.isArray(existing.routeLists)) {
+          existing.routeLists = [];
+          migrated = true;
+        }
+        if (!Array.isArray(existing.cloudMembers)) {
+          existing.cloudMembers = [];
+          migrated = true;
         }
         if (
           !existing.seededLeftWallV1 &&
@@ -238,6 +255,9 @@ export async function getWebState(): Promise<WebStoreState> {
             // Ignore seed read failure
           }
           existing.seededLeftWallV1 = true;
+          migrated = true;
+        }
+        if (migrated) {
           await persistWebState(existing);
         }
         stateCache = existing;

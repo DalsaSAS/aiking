@@ -2,10 +2,13 @@ import * as Haptics from 'expo-haptics';
 import { Link, type Href } from 'expo-router';
 import React from 'react';
 import {
+  Alert,
+  Platform,
   Pressable,
   StyleSheet,
   Text,
   View,
+  type AlertButton,
   type GestureResponderEvent,
 } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
@@ -57,6 +60,8 @@ export interface RouteCardProps {
   onEdit: (id: string) => void;
   onShareJson: (id: string) => void;
   onDelete: (id: string) => void;
+  onAddToList?: (id: string) => void;
+  onRemoveFromList?: (id: string) => void;
 }
 
 export const RouteCard = React.memo(function RouteCard({
@@ -70,6 +75,8 @@ export const RouteCard = React.memo(function RouteCard({
   onEdit,
   onShareJson,
   onDelete,
+  onAddToList,
+  onRemoveFromList,
 }: RouteCardProps) {
   const colors = useThemeColors();
   const queryParts: string[] = [`id=${encodeURIComponent(route.id)}`];
@@ -113,10 +120,50 @@ export const RouteCard = React.memo(function RouteCard({
     onToggleFavorite(route.id);
   };
 
+  const handleRemoveFromList = (event: GestureResponderEvent) => {
+    event.stopPropagation();
+    if (!onRemoveFromList) {
+      return;
+    }
+    void Haptics.selectionAsync();
+    onRemoveFromList(route.id);
+  };
+
+  const handleOpenContextMenu = () => {
+    void Haptics.selectionAsync();
+    const buttons: AlertButton[] = [
+      { text: 'Modifica', onPress: () => onEdit(route.id) },
+    ];
+    if (onAddToList) {
+      buttons.push({
+        text: 'Aggiungi a lista...',
+        onPress: () => onAddToList(route.id),
+      });
+    }
+    if (onRemoveFromList) {
+      buttons.push({
+        text: 'Rimuovi dalla lista',
+        style: 'destructive',
+        onPress: () => onRemoveFromList(route.id),
+      });
+    }
+    buttons.push(
+      { text: 'Condividi JSON', onPress: () => onShareJson(route.id) },
+      {
+        text: 'Elimina',
+        style: 'destructive',
+        onPress: () => onDelete(route.id),
+      },
+      { text: 'Annulla', style: 'cancel' }
+    );
+    Alert.alert('Opzioni tracciato', route.name, buttons);
+  };
+
   return (
     <Link href={href} asChild>
       <Link.Trigger>
         <Pressable
+          onLongPress={Platform.OS === 'ios' ? undefined : handleOpenContextMenu}
           accessibilityRole="button"
           accessibilityLabel={`Apri ${route.name}, grado ${gradeLabel}`}
         >
@@ -259,14 +306,41 @@ export const RouteCard = React.memo(function RouteCard({
                   </Text>
                 </View>
 
-                {createdDateLabel ? (
-                  <Text
-                    style={[styles.footerDate, { color: colors.mutedText }]}
-                    numberOfLines={1}
-                  >
-                    {createdDateLabel}
-                  </Text>
-                ) : null}
+                <View style={styles.footerRight}>
+                  {createdDateLabel ? (
+                    <Text
+                      style={[styles.footerDate, { color: colors.mutedText }]}
+                      numberOfLines={1}
+                    >
+                      {createdDateLabel}
+                    </Text>
+                  ) : null}
+                  {onRemoveFromList ? (
+                    <Pressable
+                      onPress={handleRemoveFromList}
+                      hitSlop={8}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Rimuovi ${route.name} dalla lista`}
+                      style={({ pressed }) => [
+                        styles.removeFromListPill,
+                        {
+                          backgroundColor: `${colors.danger}1A`,
+                          borderColor: `${colors.danger}44`,
+                        },
+                        pressed && styles.iconButtonPressed,
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.removeFromListText,
+                          { color: colors.danger },
+                        ]}
+                      >
+                        Rimuovi
+                      </Text>
+                    </Pressable>
+                  ) : null}
+                </View>
               </View>
             </View>
 
@@ -294,6 +368,23 @@ export const RouteCard = React.memo(function RouteCard({
         <Link.MenuAction icon="pencil" onPress={() => onEdit(route.id)}>
           Modifica
         </Link.MenuAction>
+        {onAddToList ? (
+          <Link.MenuAction
+            icon="text.badge.plus"
+            onPress={() => onAddToList(route.id)}
+          >
+            Aggiungi a lista...
+          </Link.MenuAction>
+        ) : null}
+        {onRemoveFromList ? (
+          <Link.MenuAction
+            icon="minus.circle"
+            destructive
+            onPress={() => onRemoveFromList(route.id)}
+          >
+            Rimuovi dalla lista
+          </Link.MenuAction>
+        ) : null}
         <Link.MenuAction
           icon="square.and.arrow.up"
           onPress={() => onShareJson(route.id)}
@@ -415,9 +506,24 @@ const styles = StyleSheet.create({
   footRuleText: {
     flexShrink: 1,
   },
+  footerRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
   footerDate: {
     fontSize: 13,
     fontWeight: '500',
+  },
+  removeFromListPill: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  removeFromListText: {
+    fontSize: 11,
+    fontWeight: '700',
   },
   gradeStripe: {
     width: 11,

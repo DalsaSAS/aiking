@@ -8,6 +8,7 @@ import {
   StyleSheet,
   Text,
   View,
+  type AlertButton,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
@@ -17,8 +18,9 @@ import * as ScreenOrientation from 'expo-screen-orientation';
 import * as Sharing from 'expo-sharing';
 import { captureRef } from 'react-native-view-shot';
 import { isCloudConfigured } from '@/cloud/config';
-import { canModifyRoute } from '@/cloud/permissions';
+import { canManageLists, canModifyRoute } from '@/cloud/permissions';
 import { queueAndPushRouteDelete } from '@/cloud/sync-service';
+import { AddToListModal } from '@/components/add-to-list-modal';
 import { RouteViewerSheet } from '@/components/route-viewer-sheet';
 import { WallCanvas } from '@/components/wall-canvas';
 import { ExportPoster } from '@/components/wall-canvas/export-poster';
@@ -124,6 +126,12 @@ export function RouteViewerScreen() {
   const [selectedStepId, setSelectedStepId] = useState<string | null>(null);
   const [selectedStepOrder, setSelectedStepOrder] = useState<number | null>(null);
   const [exporting, setExporting] = useState(false);
+  const [addToListVisible, setAddToListVisible] = useState(false);
+
+  const isAdmin = canManageLists(
+    cloudSettings ?? { role: 'viewer' },
+    isCloudConfigured()
+  );
 
   const loadRouteById = useCallback(
     async (targetId: string) => {
@@ -596,11 +604,19 @@ export function RouteViewerScreen() {
     if (!route) {
       return;
     }
-    Alert.alert('Opzioni tracciato', route.name, [
+    const buttons: AlertButton[] = [
       {
         text: 'Modifica',
         onPress: handleEdit,
       },
+    ];
+    if (isAdmin) {
+      buttons.push({
+        text: 'Aggiungi a lista...',
+        onPress: () => setAddToListVisible(true),
+      });
+    }
+    buttons.push(
       {
         text: 'Esporta PNG',
         onPress: () => {
@@ -621,13 +637,15 @@ export function RouteViewerScreen() {
       {
         text: 'Annulla',
         style: 'cancel',
-      },
-    ]);
+      }
+    );
+    Alert.alert('Opzioni tracciato', route.name, buttons);
   }, [
     handleConfirmDelete,
     handleEdit,
     handleExportPng,
     handleShareJson,
+    isAdmin,
     route,
   ]);
 
@@ -915,6 +933,13 @@ export function RouteViewerScreen() {
           </View>
         </>
       )}
+
+      <AddToListModal
+        visible={isAdmin && addToListVisible && Boolean(route)}
+        routeId={route?.id ?? null}
+        routeName={route?.name}
+        onClose={() => setAddToListVisible(false)}
+      />
     </View>
   );
 }

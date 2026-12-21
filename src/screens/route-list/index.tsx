@@ -12,8 +12,13 @@ import { FlashList, type ListRenderItem } from '@shopify/flash-list';
 import * as Haptics from 'expo-haptics';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { isCloudConfigured } from '@/cloud/config';
-import { canCreateRoute, canModifyRoute } from '@/cloud/permissions';
+import {
+  canCreateRoute,
+  canManageLists,
+  canModifyRoute,
+} from '@/cloud/permissions';
 import { queueAndPushRouteDelete, syncWithCloud } from '@/cloud/sync-service';
+import { AddToListModal } from '@/components/add-to-list-modal';
 import { RouteCard } from '@/components/route-card';
 import { RouteFiltersModal } from '@/components/route-filters-modal';
 import {
@@ -67,6 +72,7 @@ export function RouteListScreen({ type }: RouteListScreenProps) {
     DEFAULT_ROUTE_FILTERS
   );
   const [filtersModalVisible, setFiltersModalVisible] = useState(false);
+  const [addToListRouteId, setAddToListRouteId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [cloudSettings, setCloudSettings] = useState<CloudSettings | null>(null);
   const [loading, setLoading] = useState(true);
@@ -373,6 +379,21 @@ export function RouteListScreen({ type }: RouteListScreenProps) {
   const cardFilterSetter =
     filters.setters.length === 1 ? filters.setters[0] : null;
 
+  const isAdmin = canManageLists(
+    cloudSettings ?? { role: 'viewer' },
+    isCloudConfigured()
+  );
+
+  const handleAddToList = useCallback((id: string) => {
+    void Haptics.selectionAsync();
+    setAddToListRouteId(id);
+  }, []);
+
+  const addToListRouteName = useMemo(
+    () => routes.find((r) => r.id === addToListRouteId)?.name,
+    [addToListRouteId, routes]
+  );
+
   const listExtraData = useMemo(
     () => ({
       stepCounts,
@@ -380,10 +401,12 @@ export function RouteListScreen({ type }: RouteListScreenProps) {
       cardFilterGrade,
       cardFilterSetter,
       searchQuery,
+      isAdmin,
     }),
     [
       cardFilterGrade,
       cardFilterSetter,
+      isAdmin,
       searchQuery,
       stepCounts,
       visibleRoutes,
@@ -406,17 +429,20 @@ export function RouteListScreen({ type }: RouteListScreenProps) {
           onDelete={handleDeleteRoute}
           onToggleCompleted={handleToggleCompleted}
           onToggleFavorite={handleToggleFavorite}
+          onAddToList={isAdmin ? handleAddToList : undefined}
         />
       </View>
     ),
     [
       cardFilterGrade,
       cardFilterSetter,
+      handleAddToList,
       handleDeleteRoute,
       handleEditRoute,
       handleShareJson,
       handleToggleCompleted,
       handleToggleFavorite,
+      isAdmin,
       searchQuery,
       stepCounts,
     ]
@@ -720,6 +746,13 @@ export function RouteListScreen({ type }: RouteListScreenProps) {
         initialFilters={filters}
         onApply={handleApplyFilters}
         onClose={handleCloseFilters}
+      />
+
+      <AddToListModal
+        visible={isAdmin && addToListRouteId !== null}
+        routeId={addToListRouteId}
+        routeName={addToListRouteName}
+        onClose={() => setAddToListRouteId(null)}
       />
     </View>
   );
