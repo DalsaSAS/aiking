@@ -1,6 +1,6 @@
 # Bclimb — Gestione Muro d'Arrampicata (iOS, Android & Web)
 
-App offline-first per gestire un muro d'arrampicata da allenamento a 3 pannelli (muro principale + sinistro + destro), con sincronizzazione cloud condivisa su **Supabase** (accesso a 2 PIN Amici / Admin e coda offline), tab **Home** (Preferiti, Chiusi, **Liste** Admin-only, Creati da me, Login rapido e Utenti loggati), sezioni **Boulder** e **Giri** con pannello filtri avanzato (gradi, tracciatori, prese sul muro, switch), importazione **AI da foto di fogli cartacei** (`gemini-helium`), mappatura prese, disegno libero, regole per movimento (`DX/SX`, accoppio, `kneebar`), doppio top (`7A-7B`), modalità **Schermo intero** con rotazione orizzontale automatica, backup JSON ed esportazione PNG.
+App offline-first per gestire un muro d'arrampicata da allenamento a 3 pannelli (muro principale + sinistro + destro), con sincronizzazione cloud condivisa su **Supabase** (accesso a 2 PIN Amici / Admin e coda offline), tab **Home** (Preferiti, Chiusi, **Liste** Admin-only, Creati da me, Login rapido e Utenti loggati), sezioni **Boulder** e **Giri** con tracciatori multipli (e aggiunta tracciatori ospiti da Admin) e pannello filtri avanzato (gradi, tracciatori, prese sul muro, switch), importazione **AI da foto di fogli cartacei** (`gemini-helium`), mappatura prese, disegno libero, regole per movimento (`DX/SX`, accoppio, `kneebar`), doppio top (`7A-7B`), modalità **Schermo intero** con rotazione orizzontale automatica, backup JSON ed esportazione PNG.
 
 - **Web App / PWA live:** https://aiking.expo.app
 
@@ -23,7 +23,7 @@ npx jest
 
 # Esporta Web App + API route server e pubblica su EAS Hosting (https://aiking.expo.app)
 npx expo export -p web
-npx --yes eas-cli@latest deploy --prod --environment production
+npx --yes eas-cli@latest deploy --prod
 
 # Pubblica aggiornamento OTA su iOS e Android (canale production)
 npx --yes eas-cli@latest update --channel production --environment production --message "Aggiornamento"
