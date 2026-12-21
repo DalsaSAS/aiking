@@ -305,11 +305,9 @@ describe('route-filters', () => {
       expect(result.map((r) => r.id)).toEqual(['r3', 'r1']);
     });
 
-    it('filters by onlyCreatedByMe using ownerDeviceId and legacy defaultSetterName fallback', () => {
-      // r1 matches via ownerDeviceId ('dev-me')
-      // r3 has no ownerDeviceId and setterName '  lorenzo ' matches defaultSetterName
-      // r5 has setterName 'Lorenzo' BUT ownerDeviceId 'dev-other', so it must NOT match!
-      const result = applyRouteFilters(
+    it('filters by onlyCreatedByMe strictly using logged-in setter tag (case/whitespace insensitive)', () => {
+      // r1 ('Lorenzo', dev-me), r3 ('  lorenzo '), and r5 ('Lorenzo', dev-other) all match ' Lorenzo '
+      const lorenzoResult = applyRouteFilters(
         SAMPLE_ROUTES,
         createFilters({ onlyCreatedByMe: true }),
         {
@@ -317,25 +315,36 @@ describe('route-filters', () => {
           myDefaultSetterName: ' Lorenzo ',
         }
       );
-      expect(result.map((r) => r.id)).toEqual(['r3', 'r1']);
+      expect(lorenzoResult.map((r) => r.id)).toEqual(['r5', 'r3', 'r1']);
+
+      // When logged in as 'Marco' on dev-me, r1 (dev-me, setter Lorenzo) must NOT match; only r2 (setter Marco) matches!
+      const marcoResult = applyRouteFilters(
+        SAMPLE_ROUTES,
+        createFilters({ onlyCreatedByMe: true }),
+        {
+          myDeviceId: 'dev-me',
+          myDefaultSetterName: 'Marco',
+        }
+      );
+      expect(marcoResult.map((r) => r.id)).toEqual(['r2']);
     });
 
-    it('matches only ownerDeviceId when defaultSetterName is omitted', () => {
+    it('returns empty for onlyCreatedByMe when defaultSetterName is omitted even if myDeviceId matches', () => {
       const result = applyRouteFilters(
         SAMPLE_ROUTES,
         createFilters({ onlyCreatedByMe: true }),
         { myDeviceId: 'dev-me' }
       );
-      expect(result.map((r) => r.id)).toEqual(['r1']);
+      expect(result).toEqual([]);
     });
 
-    it('matches only legacy routes when myDeviceId is omitted', () => {
+    it('matches all routes with matching setterName when myDeviceId is omitted', () => {
       const result = applyRouteFilters(
         SAMPLE_ROUTES,
         createFilters({ onlyCreatedByMe: true }),
         { myDefaultSetterName: 'lorenzo' }
       );
-      expect(result.map((r) => r.id)).toEqual(['r3']);
+      expect(result.map((r) => r.id)).toEqual(['r5', 'r3', 'r1']);
     });
 
     it('returns empty for onlyCreatedByMe when no identity context is provided', () => {

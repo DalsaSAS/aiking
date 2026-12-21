@@ -28,6 +28,7 @@ import { shareJsonFile } from '@/screens/shared/file-share';
 import { ChevronLeftIcon } from '@/screens/shared/icons';
 import { useThemeColors } from '@/theme';
 import type { CloudSettings, Route } from '@/types/climbing';
+import { isRouteCreatedBySetter } from '@/utils/route-filters';
 
 export type CollectionMode = 'favorites' | 'completed' | 'mine';
 type TypeFilter = 'all' | 'boulder' | 'giro';
@@ -50,9 +51,9 @@ const COLLECTION_META: Record<
   },
   mine: {
     title: 'Creati da me',
-    emptyTitle: 'Nessun tracciato creato da te',
+    emptyTitle: 'Nessun tracciato trovato',
     emptySubtitle:
-      'I boulder e i giri che tracci da questo dispositivo appariranno qui.',
+      'I boulder e i giri con il tuo nome tracciatore appariranno qui.',
   },
 };
 
@@ -62,27 +63,6 @@ function parseCollectionMode(raw: string | string[] | undefined): CollectionMode
     return value;
   }
   return 'favorites';
-}
-
-function isRouteCreatedByMe(
-  route: Route,
-  settings: CloudSettings | null
-): boolean {
-  if (
-    settings?.deviceId &&
-    route.ownerDeviceId &&
-    route.ownerDeviceId === settings.deviceId
-  ) {
-    return true;
-  }
-  const normalizedDefaultSetter =
-    settings?.defaultSetterName?.trim().toLowerCase() ?? '';
-  if (!normalizedDefaultSetter) {
-    return false;
-  }
-  return (
-    (route.setterName?.trim().toLowerCase() ?? '') === normalizedDefaultSetter
-  );
 }
 
 export function HomeCollectionScreen() {
@@ -145,7 +125,7 @@ export function HomeCollectionScreen() {
       if (mode === 'completed') {
         return Boolean(route.isCompleted);
       }
-      return isRouteCreatedByMe(route, cloudSettings);
+      return isRouteCreatedBySetter(route, cloudSettings?.defaultSetterName);
     });
     return filtered.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   }, [allRoutes, cloudSettings, mode]);
@@ -374,15 +354,23 @@ export function HomeCollectionScreen() {
     { key: 'giro', label: 'Giri', count: segmentCounts.giro },
   ];
 
+  const mySetterName = cloudSettings?.defaultSetterName?.trim() ?? '';
+  const isMissingSetterForMine = mode === 'mine' && mySetterName.length === 0;
   const isFilteredTypeEmpty = typeFilter !== 'all' && modeRoutes.length > 0;
   const emptyTitleText = isFilteredTypeEmpty
     ? typeFilter === 'boulder'
       ? `Nessun boulder in "${meta.title}"`
       : `Nessun giro in "${meta.title}"`
-    : meta.emptyTitle;
+    : isMissingSetterForMine
+      ? 'Effettua il login per vedere i tuoi giri'
+      : meta.emptyTitle;
   const emptySubtitleText = isFilteredTypeEmpty
     ? 'Cambia filtro sopra per visualizzare gli altri tracciati presenti in questa raccolta.'
-    : meta.emptySubtitle;
+    : isMissingSetterForMine
+      ? 'Accedi dalla schermata Home (o imposta il tuo nome tracciatore in Muro) per vedere i boulder e i giri con il tuo tag tracciatore.'
+      : mode === 'mine' && mySetterName
+        ? `I boulder e i giri con tag tracciatore "${mySetterName}" appariranno qui.`
+        : meta.emptySubtitle;
 
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
@@ -516,6 +504,24 @@ export function HomeCollectionScreen() {
                     ]}
                   >
                     Mostra tutti ({modeRoutes.length})
+                  </Text>
+                </Pressable>
+              ) : isMissingSetterForMine ? (
+                <Pressable
+                  onPress={handleBack}
+                  style={({ pressed }) => [
+                    styles.secondaryButton,
+                    {
+                      borderColor: colors.accentCta,
+                      backgroundColor: colors.accentCta,
+                      opacity: pressed ? 0.85 : 1,
+                    },
+                  ]}
+                >
+                  <Text
+                    style={[styles.secondaryButtonText, { color: '#FFFFFF' }]}
+                  >
+                    Vai alla Home per accedere
                   </Text>
                 </Pressable>
               ) : null}

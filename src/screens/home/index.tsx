@@ -6,18 +6,24 @@ import {
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   View,
 } from 'react-native';
 import * as Haptics from 'expo-haptics';
 import { type Href, useFocusEffect, useRouter } from 'expo-router';
 import { isCloudConfigured } from '@/cloud/config';
 import { CLOUD_ROLE_LABELS } from '@/cloud/permissions';
-import { syncWithCloud } from '@/cloud/sync-service';
+import { verifyCloudPin } from '@/cloud/supabase-client';
+import {
+  registerCurrentMemberInCloud,
+  syncWithCloud,
+} from '@/cloud/sync-service';
 import {
   getCloudSettings,
   listAllRoutes,
   listCloudMembers,
   listRouteLists,
+  saveCloudSettingsPatch,
 } from '@/db/repository';
 import {
   LikedDoodleIcon,
@@ -25,7 +31,7 @@ import {
   MyClimbsDoodleIcon,
   SentDoodleIcon,
 } from '@/screens/shared/home-doodle-icons';
-import { ChevronRightIcon, UsersIcon } from '@/screens/shared/icons';
+import { LockIcon, UsersIcon } from '@/screens/shared/icons';
 import { useThemeColors } from '@/theme';
 import type {
   CloudMember,
@@ -33,6 +39,7 @@ import type {
   Route,
   RouteList,
 } from '@/types/climbing';
+import { isRouteCreatedBySetter } from '@/utils/route-filters';
 
 const ACCENT_CRIMSON = '#EC1C3E';
 const ACCENT_SKY = '#0EA5E9';
@@ -52,27 +59,6 @@ const ITALIAN_SHORT_MONTHS = [
   'nov',
   'dic',
 ] as const;
-
-function isRouteCreatedByMe(
-  route: Route,
-  settings: CloudSettings | null
-): boolean {
-  if (
-    settings?.deviceId &&
-    route.ownerDeviceId &&
-    route.ownerDeviceId === settings.deviceId
-  ) {
-    return true;
-  }
-  const normalizedDefaultSetter =
-    settings?.defaultSetterName?.trim().toLowerCase() ?? '';
-  if (!normalizedDefaultSetter) {
-    return false;
-  }
-  return (
-    (route.setterName?.trim().toLowerCase() ?? '') === normalizedDefaultSetter
-  );
-}
 
 function formatPlural(
   count: number,
@@ -204,6 +190,10 @@ export function HomeScreen() {
   );
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [loginUsername, setLoginUsername] = useState('');
+  const [loginPassword, setLoginPassword] = useState('');
+  const [loginBusy, setLoginBusy] = useState(false);
+  const [loginError, setLoginError] = useState<string | null>(null);
 
   const loadData = useCallback(async (isRefresh = false) => {
     if (isRefresh) {
@@ -223,6 +213,11 @@ export function HomeScreen() {
       setRouteLists(lists);
       setMembers(cloudMembers);
       setCloudSettings(settings);
+      if (settings.defaultSetterName) {
+        setLoginUsername((prev) =>
+          prev.trim().length > 0 ? prev : settings.defaultSetterName
+        );
+      }
     } catch (error) {
       console.error('Errore caricamento Home:', error);
     } finally {
@@ -252,7 +247,7 @@ export function HomeScreen() {
       if (route.isCompleted) {
         completed += 1;
       }
-      if (isRouteCreatedByMe(route, cloudSettings)) {
+      if (isRouteCreatedBySetter(route, cloudSettings?.defaultSetterName)) {
         mine += 1;
       }
     }
@@ -290,10 +285,55 @@ export function HomeScreen() {
     router.push('/lists' as Href);
   }, [router]);
 
-  const handleGoToWall = useCallback(() => {
-    void Haptics.selectionAsync();
-    router.navigate('/(tabs)/wall');
-  }, [router]);
+  const handleLogin = useCallback(async () => {
+    if (loginBusy) {
+      return;
+    }
+    const trimmedName = loginUsername.trim();
+    const trimmedPassword = loginPassword.trim();
+    if (!trimmedName) {
+      setLoginError('Inserisci il tuo nome utente.');
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+      return;
+    }
+    if (!trimmedPassword) {
+      setLoginError('Inserisci la password.');
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+      return;
+    }
+
+    setLoginBusy(true);
+    setLoginError(null);
+    try {
+      const verifiedRole = await verifyCloudPin(trimmedPassword);
+      if (verifiedRole === 'invalid') {
+        setLoginError('Password non valida. Riprova.');
+        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+        return;
+      }
+
+      await saveCloudSettingsPatch({
+        role: verifiedRole,
+        pin: trimmedPassword,
+        defaultSetterName: trimmedName,
+      });
+      await registerCurrentMemberInCloud();
+      await syncWithCloud(false);
+
+      setLoginPassword('');
+      setLoginError(null);
+      await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      await loadData(false);
+    } catch (error) {
+      const message =
+        error instanceof Error
+          ? error.message
+          : 'Impossibile completare il login. Controlla la connessione.';
+      setLoginError(message);
+    } finally {
+      setLoginBusy(false);
+    }
+  }, [loadData, loginBusy, loginPassword, loginUsername]);
 
   const handleManualRefresh = useCallback(() => {
     if (refreshing) {
@@ -359,6 +399,126 @@ export function HomeScreen() {
           />
         </View>
       </View>
+
+      {/* Inline Login Card when not yet logged in */}
+      {!loading && isViewer && isCloudConfigured() ? (
+        <View
+          style={[
+            styles.loginCard,
+            { backgroundColor: colors.card, borderColor: colors.border },
+            isLight && styles.cardShadowLight,
+          ]}
+        >
+          <View style={styles.loginHeaderRow}>
+            <View style={styles.loginIconBadge}>
+              <LockIcon size={17} color={ACCENT_CRIMSON} />
+            </View>
+            <View style={styles.loginHeaderText}>
+              <Text style={[styles.loginTitle, { color: colors.text }]}>
+                Login
+              </Text>
+              <Text
+                style={[styles.loginSubtitle, { color: colors.mutedText }]}
+              >
+                Accedi per creare tracciati e comparire tra gli utenti loggati
+              </Text>
+            </View>
+          </View>
+
+          <View style={styles.loginFieldGroup}>
+            <Text style={[styles.loginFieldLabel, { color: colors.text }]}>
+              Nome utente
+            </Text>
+            <TextInput
+              value={loginUsername}
+              onChangeText={(text) => {
+                setLoginUsername(text);
+                if (loginError) setLoginError(null);
+              }}
+              placeholder="Es. Lorenzo"
+              placeholderTextColor={colors.mutedText}
+              autoCapitalize="words"
+              autoCorrect={false}
+              maxLength={40}
+              editable={!loginBusy}
+              style={[
+                styles.loginInput,
+                {
+                  backgroundColor: colors.surface,
+                  borderColor: colors.border,
+                  color: colors.text,
+                },
+              ]}
+            />
+            <Text style={[styles.loginHelperText, { color: colors.mutedText }]}>
+              Il nome utente sarà anche il tuo nome tracciatore.
+            </Text>
+          </View>
+
+          <View style={styles.loginFieldGroup}>
+            <Text style={[styles.loginFieldLabel, { color: colors.text }]}>
+              Password
+            </Text>
+            <TextInput
+              value={loginPassword}
+              onChangeText={(text) => {
+                setLoginPassword(text);
+                if (loginError) setLoginError(null);
+              }}
+              placeholder="Inserisci password"
+              placeholderTextColor={colors.mutedText}
+              secureTextEntry
+              autoCapitalize="none"
+              autoCorrect={false}
+              maxLength={32}
+              editable={!loginBusy}
+              onSubmitEditing={() => {
+                void handleLogin();
+              }}
+              style={[
+                styles.loginInput,
+                {
+                  backgroundColor: colors.surface,
+                  borderColor: colors.border,
+                  color: colors.text,
+                },
+              ]}
+            />
+            <Text style={[styles.loginHelperText, { color: colors.mutedText }]}>
+              password 1234
+            </Text>
+          </View>
+
+          {loginError ? (
+            <Text style={[styles.loginErrorText, { color: colors.danger }]}>
+              {loginError}
+            </Text>
+          ) : null}
+
+          <Pressable
+            disabled={loginBusy}
+            onPress={() => {
+              void handleLogin();
+            }}
+            accessibilityRole="button"
+            accessibilityLabel="Accedi"
+            accessibilityState={{ disabled: loginBusy }}
+            style={({ pressed }) => [
+              styles.loginSubmitButton,
+              {
+                backgroundColor: colors.accentCta,
+                opacity: loginBusy ? 0.6 : pressed ? 0.88 : 1,
+              },
+            ]}
+          >
+            {loginBusy ? (
+              <ActivityIndicator size="small" color="#FFFFFF" />
+            ) : (
+              <Text style={styles.loginSubmitButtonText}>Accedi</Text>
+            )}
+          </Pressable>
+        </View>
+      ) : null}
 
       {/* Logged-in Users Section */}
       <View style={styles.sectionBlock}>
@@ -443,24 +603,10 @@ export function HomeScreen() {
               Nessun utente connesso
             </Text>
             <Text style={[styles.emptySubtitle, { color: colors.mutedText }]}>
-              Inserisci il PIN del gruppo e il tuo nome nella scheda Muro &amp;
-              Backup per apparire nella lista del gruppo.
+              {isViewer
+                ? 'Effettua il login qui sopra per apparire nella lista degli utenti loggati.'
+                : 'Trascina verso il basso per sincronizzare gli utenti del gruppo.'}
             </Text>
-            <Pressable
-              onPress={handleGoToWall}
-              accessibilityRole="button"
-              accessibilityLabel="Configura PIN in Muro"
-              style={({ pressed }) => [
-                styles.ctaPillButton,
-                {
-                  backgroundColor: colors.accentCta,
-                  opacity: pressed ? 0.88 : 1,
-                },
-              ]}
-            >
-              <Text style={styles.ctaPillButtonText}>Configura PIN in Muro</Text>
-              <ChevronRightIcon size={16} color="#FFFFFF" />
-            </Pressable>
           </View>
         ) : (
           <>
@@ -594,49 +740,6 @@ export function HomeScreen() {
                 })}
               </View>
             </View>
-
-            {isViewer ? (
-              <View
-                style={[
-                  styles.viewerPromptCard,
-                  { backgroundColor: colors.card, borderColor: colors.border },
-                  isLight && styles.cardShadowLight,
-                ]}
-              >
-                <View style={styles.viewerPromptTextCol}>
-                  <Text
-                    style={[styles.viewerPromptTitle, { color: colors.text }]}
-                  >
-                    Accesso in sola lettura
-                  </Text>
-                  <Text
-                    style={[
-                      styles.viewerPromptSubtitle,
-                      { color: colors.mutedText },
-                    ]}
-                  >
-                    Inserisci il PIN del gruppo per apparire tra gli utenti
-                    loggati e creare tracciati.
-                  </Text>
-                </View>
-                <Pressable
-                  onPress={handleGoToWall}
-                  accessibilityRole="button"
-                  accessibilityLabel="Configura PIN in Muro"
-                  style={({ pressed }) => [
-                    styles.viewerPromptButton,
-                    {
-                      backgroundColor: colors.accentCta,
-                      opacity: pressed ? 0.88 : 1,
-                    },
-                  ]}
-                >
-                  <Text style={styles.viewerPromptButtonText}>
-                    Configura PIN in Muro
-                  </Text>
-                </Pressable>
-              </View>
-            ) : null}
           </>
         )}
       </View>
@@ -882,33 +985,74 @@ const styles = StyleSheet.create({
     height: StyleSheet.hairlineWidth,
     marginLeft: 66,
   },
-  viewerPromptCard: {
+  loginCard: {
     borderRadius: 16,
     borderWidth: 1,
-    padding: 14,
-    gap: 10,
+    padding: 16,
+    gap: 12,
   },
-  viewerPromptTextCol: {
-    gap: 3,
+  loginHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 11,
   },
-  viewerPromptTitle: {
-    fontSize: 14,
-    fontWeight: '800',
-  },
-  viewerPromptSubtitle: {
-    fontSize: 12,
-    lineHeight: 17,
-  },
-  viewerPromptButton: {
-    height: 40,
-    borderRadius: 20,
+  loginIconBadge: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: 'rgba(236, 28, 62, 0.13)',
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: 16,
   },
-  viewerPromptButtonText: {
-    color: '#FFFFFF',
+  loginHeaderText: {
+    flex: 1,
+    gap: 2,
+  },
+  loginTitle: {
+    fontSize: 16,
+    fontWeight: '800',
+  },
+  loginSubtitle: {
+    fontSize: 12,
+    lineHeight: 16,
+  },
+  loginFieldGroup: {
+    gap: 5,
+  },
+  loginFieldLabel: {
     fontSize: 13,
+    fontWeight: '700',
+    marginLeft: 2,
+  },
+  loginInput: {
+    height: 44,
+    borderRadius: 12,
+    borderWidth: 1,
+    paddingHorizontal: 13,
+    fontSize: 15,
+    fontWeight: '500',
+  },
+  loginHelperText: {
+    fontSize: 11,
+    lineHeight: 15,
+    marginLeft: 2,
+  },
+  loginErrorText: {
+    fontSize: 12,
+    fontWeight: '700',
+    marginLeft: 2,
+  },
+  loginSubmitButton: {
+    marginTop: 2,
+    height: 44,
+    borderRadius: 22,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 18,
+  },
+  loginSubmitButtonText: {
+    color: '#FFFFFF',
+    fontSize: 15,
     fontWeight: '700',
   },
 });

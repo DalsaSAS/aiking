@@ -48,6 +48,17 @@ function isGradeWithinRange(
   );
 }
 
+export function isRouteCreatedBySetter(
+  route: Pick<Route, 'setterName'>,
+  myDefaultSetterName?: string | null
+): boolean {
+  const normalizedSetter = myDefaultSetterName?.trim().toLowerCase() ?? '';
+  if (!normalizedSetter) {
+    return false;
+  }
+  return (route.setterName?.trim().toLowerCase() ?? '') === normalizedSetter;
+}
+
 export function countActiveRouteFilters(filters: RouteFiltersState): number {
   let count = 0;
 
@@ -102,8 +113,6 @@ export function applyRouteFilters<T extends Route>(
 
   const hasHoldFilter = filters.holdIds.length > 0;
   const normalizedQuery = context.searchQuery?.trim().toLowerCase() ?? '';
-  const normalizedDefaultSetter =
-    context.myDefaultSetterName?.trim().toLowerCase() ?? '';
 
   const filtered = routes.filter((route) => {
     const primaryInRange = isGradeWithinRange(
@@ -150,17 +159,7 @@ export function applyRouteFilters<T extends Route>(
     }
 
     if (filters.onlyCreatedByMe) {
-      const matchesDevice = Boolean(
-        context.myDeviceId &&
-          route.ownerDeviceId &&
-          route.ownerDeviceId === context.myDeviceId
-      );
-      const matchesLegacySetter = Boolean(
-        !route.ownerDeviceId &&
-          normalizedDefaultSetter &&
-          route.setterName?.trim().toLowerCase() === normalizedDefaultSetter
-      );
-      if (!matchesDevice && !matchesLegacySetter) {
+      if (!isRouteCreatedBySetter(route, context.myDefaultSetterName)) {
         return false;
       }
     }
