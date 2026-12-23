@@ -9,6 +9,7 @@ import {
   StatusBar,
   StyleSheet,
   Text,
+  useWindowDimensions,
   View,
   type AlertButton,
 } from 'react-native';
@@ -55,6 +56,7 @@ import {
   updateRouteProjectGrade,
 } from '@/db/repository';
 import { shareJsonFile } from '@/screens/shared/file-share';
+import { exportRoutePosterWeb } from '@/screens/shared/web-poster-export';
 import {
   CheckIcon,
   ChevronLeftIcon,
@@ -105,6 +107,8 @@ function isPointNearPath(
 export function RouteViewerScreen() {
   const colors = useThemeColors();
   const insets = useSafeAreaInsets();
+  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
+  const isLandscape = windowWidth > windowHeight;
   const router = useRouter();
   const params = useLocalSearchParams<{
     id?: string;
@@ -124,6 +128,8 @@ export function RouteViewerScreen() {
   const filterQuery = typeof params.q === 'string' ? params.q : '';
 
   const posterRef = useRef<React.ComponentRef<typeof View>>(null);
+  const posterImagesResolveRef = useRef<(() => void) | null>(null);
+  const [posterMounted, setPosterMounted] = useState(false);
 
   const [activeRouteId, setActiveRouteId] = useState(initialRouteId);
   const [wall, setWall] = useState<Wall | null>(null);
@@ -774,19 +780,60 @@ export function RouteViewerScreen() {
     }
   }, []);
 
+  const handlePosterImagesLoaded = useCallback(() => {
+    const resolve = posterImagesResolveRef.current;
+    posterImagesResolveRef.current = null;
+    resolve?.();
+  }, []);
+
   const handleExportPng = useCallback(async () => {
-    if (Platform.OS === 'web') {
-      Alert.alert(
-        'Esporta immagine su Web',
-        'Su browser usa lo screenshot del dispositivo oppure tocca "Condividi JSON" per scaricare il file del tracciato.'
-      );
-      return;
-    }
-    if (!route || !wall || exporting || !posterRef.current) {
+    if (!route || !wall || exporting) {
       return;
     }
     setExporting(true);
     try {
+      if (Platform.OS === 'web') {
+        const result = await exportRoutePosterWeb({
+          wall,
+          leftWall: visibleLeftWall,
+          secondaryWall: visibleSecondaryWall,
+          holds,
+          route,
+          dimmingEnabled,
+        });
+        if (result === 'downloaded') {
+          void Haptics.notificationAsync(
+            Haptics.NotificationFeedbackType.Success
+          );
+        }
+        return;
+      }
+
+      const waitForImages = new Promise<void>((resolve) => {
+        const timer = setTimeout(() => {
+          if (posterImagesResolveRef.current === done) {
+            posterImagesResolveRef.current = null;
+          }
+          resolve();
+        }, 2500);
+        const done = () => {
+          clearTimeout(timer);
+          resolve();
+        };
+        posterImagesResolveRef.current = done;
+      });
+
+      setPosterMounted(true);
+      await waitForImages;
+      // Allow two animation frames so expo-image bitmaps commit to native layer before snapshot
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+      );
+
+      if (!posterRef.current) {
+        throw new Error('Anteprima poster non pronta. Riprova tra un attimo.');
+      }
+
       const uri = await captureRef(
         posterRef as unknown as Parameters<typeof captureRef>[0],
         {
@@ -819,9 +866,21 @@ export function RouteViewerScreen() {
         error instanceof Error ? error.message : 'Errore durante la cattura PNG.';
       Alert.alert('Errore esportazione PNG', message);
     } finally {
+      posterImagesResolveRef.current = null;
+      setPosterMounted(false);
       setExporting(false);
     }
-  }, [exporting, route, savePngToGallery, sharePngFile, wall]);
+  }, [
+    dimmingEnabled,
+    exporting,
+    holds,
+    route,
+    savePngToGallery,
+    sharePngFile,
+    visibleLeftWall,
+    visibleSecondaryWall,
+    wall,
+  ]);
 
   const handleConfirmDelete = useCallback(() => {
     if (!route) {
@@ -927,13 +986,47 @@ export function RouteViewerScreen() {
     route,
   ]);
 
+  const fullscreenTop = isLandscape
+    ? Math.max(12, Math.min(insets.top, 16))
+    : Math.max(14, insets.top + 10);
+  const fullscreenLeft = isLandscape
+    ? Platform.OS === 'ios'
+      ? 22
+      : Math.max(16, Math.min(insets.left > 0 ? insets.left + 8 : 16, 28))
+    : Math.max(14, insets.left + 14);
+  const fullscreenRight = isLandscape
+    ? Platform.OS === 'ios'
+      ? 22
+      : Math.max(16, Math.min(insets.right > 0 ? insets.right + 8 : 16, 28))
+    : Math.max(12, insets.right + 12);
+
   return (
-    <View
-      style={[
-        styles.container,
-        { backgroundColor: isFullscreen ? '#000000' : '#181B22' },
-      ]}
-    >
+    <View style={styles.root}>
+      {Platform.OS !== 'web' && posterMounted && route && wall && wall.imageUri ? (
+        <View
+          collapsable={false}
+          pointerEvents="none"
+          style={styles.posterCaptureHost}
+        >
+          <ExportPoster
+            ref={posterRef}
+            wall={wall}
+            leftWall={visibleLeftWall}
+            secondaryWall={visibleSecondaryWall}
+            holds={holds}
+            route={route}
+            dimmingEnabled={dimmingEnabled}
+            onImagesLoaded={handlePosterImagesLoaded}
+          />
+        </View>
+      ) : null}
+
+      <View
+        style={[
+          styles.container,
+          { backgroundColor: isFullscreen ? '#000000' : '#181B22' },
+        ]}
+      >
       <StatusBar barStyle="light-content" />
 
       {!isFullscreen ? (
@@ -1028,9 +1121,9 @@ export function RouteViewerScreen() {
                 style={[
                   styles.fullscreenTitleWrapper,
                   {
-                    top: Math.max(14, insets.top + 10),
-                    left: Math.max(16, insets.left + 16),
-                    right: Math.max(68, insets.right + 68),
+                    top: fullscreenTop,
+                    left: fullscreenLeft,
+                    right: fullscreenRight + 54,
                   },
                 ]}
               >
@@ -1064,8 +1157,8 @@ export function RouteViewerScreen() {
                 styles.canvasCircleButton,
                 styles.fullscreenCornerButton,
                 {
-                  top: isFullscreen ? Math.max(12, insets.top + 8) : 12,
-                  right: isFullscreen ? Math.max(12, insets.right + 12) : 12,
+                  top: isFullscreen ? Math.max(8, fullscreenTop - 2) : 12,
+                  right: isFullscreen ? fullscreenRight : 12,
                   opacity: pressed ? 0.72 : 1,
                 },
               ]}
@@ -1195,22 +1288,6 @@ export function RouteViewerScreen() {
               }}
             />
           ) : null}
-
-          <View
-            collapsable={false}
-            pointerEvents="none"
-            style={styles.offscreenPosterWrapper}
-          >
-            <ExportPoster
-              ref={posterRef}
-              wall={wall}
-              leftWall={visibleLeftWall}
-              secondaryWall={visibleSecondaryWall}
-              holds={holds}
-              route={route}
-              dimmingEnabled={dimmingEnabled}
-            />
-          </View>
         </>
       )}
 
@@ -1443,11 +1520,16 @@ export function RouteViewerScreen() {
           </View>
         </View>
       </Modal>
+      </View>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
+  root: {
+    flex: 1,
+    position: 'relative',
+  },
   container: {
     flex: 1,
   },
@@ -1524,6 +1606,8 @@ const styles = StyleSheet.create({
     zIndex: 15,
   },
   fullscreenTitlePill: {
+    alignSelf: 'flex-start',
+    maxWidth: '100%',
     flexShrink: 1,
     backgroundColor: 'rgba(0, 0, 0, 0.58)',
     borderWidth: 1,
@@ -1590,11 +1674,12 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: '700',
   },
-  offscreenPosterWrapper: {
+  posterCaptureHost: {
     position: 'absolute',
-    left: -10000,
+    left: 0,
     top: 0,
     width: 720,
+    opacity: 1,
   },
   gradeModalBackdrop: {
     flex: 1,

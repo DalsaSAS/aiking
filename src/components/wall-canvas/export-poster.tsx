@@ -1,5 +1,6 @@
-import React from 'react';
-import { Image, StyleSheet, Text, View } from 'react-native';
+import { Image } from 'expo-image';
+import React, { useCallback, useEffect, useRef } from 'react';
+import { StyleSheet, Text, View } from 'react-native';
 
 import { FOOT_RULE_LABELS, ROUTE_TYPE_LABELS } from '@/constants';
 import { HOLD_ROLE_COLORS } from '@/theme';
@@ -15,6 +16,7 @@ export interface ExportPosterProps {
   holds: Hold[];
   route: RouteWithSteps;
   dimmingEnabled?: boolean;
+  onImagesLoaded?: () => void;
 }
 
 const POSTER_WIDTH = 720;
@@ -38,9 +40,47 @@ const LEGEND_ITEMS: ReadonlyArray<{
 export const ExportPoster = React.forwardRef<
   React.ComponentRef<typeof View>,
   ExportPosterProps
->(({ wall, leftWall = null, secondaryWall = null, holds, route, dimmingEnabled = true }, ref) => {
+>(
+  (
+    {
+      wall,
+      leftWall = null,
+      secondaryWall = null,
+      holds,
+      route,
+      dimmingEnabled = true,
+      onImagesLoaded,
+    },
+    ref
+  ) => {
     const hasLeft = Boolean(leftWall?.imageUri);
     const hasSecondary = Boolean(secondaryWall?.imageUri);
+    const expectedImages = 1 + (hasLeft ? 1 : 0) + (hasSecondary ? 1 : 0);
+    const loadedKeysRef = useRef<Set<string>>(new Set());
+    const notifiedRef = useRef(false);
+    const onImagesLoadedRef = useRef(onImagesLoaded);
+    onImagesLoadedRef.current = onImagesLoaded;
+
+    const imageSignature = `${leftWall?.imageUri ?? ''}|${wall.imageUri}|${secondaryWall?.imageUri ?? ''}`;
+
+    useEffect(() => {
+      loadedKeysRef.current.clear();
+      notifiedRef.current = false;
+    }, [imageSignature]);
+
+    const markImageSettled = useCallback(
+      (key: string) => {
+        if (notifiedRef.current) {
+          return;
+        }
+        loadedKeysRef.current.add(key);
+        if (loadedKeysRef.current.size >= expectedImages) {
+          notifiedRef.current = true;
+          onImagesLoadedRef.current?.();
+        }
+      },
+      [expectedImages]
+    );
     const aspectLeft =
       hasLeft && leftWall && leftWall.imageWidth > 0 && leftWall.imageHeight > 0
         ? leftWall.imageWidth / leftWall.imageHeight
@@ -87,8 +127,12 @@ export const ExportPoster = React.forwardRef<
                 width: wLeft,
                 height: imageHeight,
               }}
-              resizeMode="stretch"
-              fadeDuration={0}
+              contentFit="fill"
+              cachePolicy="memory-disk"
+              priority="high"
+              transition={0}
+              onLoad={() => markImageSettled('left')}
+              onError={() => markImageSettled('left')}
             />
           ) : null}
           <Image
@@ -100,8 +144,12 @@ export const ExportPoster = React.forwardRef<
               width: w1,
               height: imageHeight,
             }}
-            resizeMode="stretch"
-            fadeDuration={0}
+            contentFit="fill"
+            cachePolicy="memory-disk"
+            priority="high"
+            transition={0}
+            onLoad={() => markImageSettled('primary')}
+            onError={() => markImageSettled('primary')}
           />
           {hasSecondary && secondaryWall && w2 > 0 ? (
             <Image
@@ -113,8 +161,12 @@ export const ExportPoster = React.forwardRef<
                 width: w2,
                 height: imageHeight,
               }}
-              resizeMode="stretch"
-              fadeDuration={0}
+              contentFit="fill"
+              cachePolicy="memory-disk"
+              priority="high"
+              transition={0}
+              onLoad={() => markImageSettled('secondary')}
+              onError={() => markImageSettled('secondary')}
             />
           ) : null}
           <HoldOverlay
