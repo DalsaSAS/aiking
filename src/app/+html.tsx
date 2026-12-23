@@ -22,8 +22,9 @@ export default function RootHtml({ children }: PropsWithChildren) {
           content="black-translucent"
         />
         <meta name="apple-mobile-web-app-title" content="Bclimb" />
-        <link rel="manifest" href="/manifest.json" />
-        <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+        <link rel="manifest" href="/manifest.json?v=2" />
+        <link rel="apple-touch-icon" href="/apple-touch-icon.png?v=2" />
+        <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png?v=2" />
         <ScrollViewStyleReset />
         {headNodes}
       </head>

@@ -26,6 +26,43 @@ let nativePlayers: Partial<Record<TimerSoundCue, NativeAudioPlayerLike>> | null 
   null;
 let nativeAudioModeConfigured = false;
 let webAudioContext: AudioContext | null = null;
+let webAudioSessionConfigured = false;
+let webAudioUnlocked = false;
+
+function ensureWebAudioSessionPlayback(): void {
+  if (Platform.OS !== 'web' || webAudioSessionConfigured) {
+    return;
+  }
+  try {
+    const nav = (globalThis as unknown as {
+      navigator?: { audioSession?: { type?: string } };
+    }).navigator;
+    if (nav?.audioSession && 'type' in nav.audioSession) {
+      nav.audioSession.type = 'playback';
+      webAudioSessionConfigured = true;
+    }
+  } catch {
+    // Ignore unsupported audioSession environments.
+  }
+}
+
+function primeWebAudioContext(ctx: AudioContext): void {
+  if (webAudioUnlocked) {
+    return;
+  }
+  try {
+    const buffer = ctx.createBuffer(1, 1, ctx.sampleRate || 44100);
+    const source = ctx.createBufferSource();
+    source.buffer = buffer;
+    source.connect(ctx.destination);
+    source.start(0);
+    if (ctx.state === 'running') {
+      webAudioUnlocked = true;
+    }
+  } catch {
+    // Ignore silent buffer unlock errors.
+  }
+}
 
 function getExpoAudio(): ExpoAudioModuleLike | null {
   if (Platform.OS === 'web') {
@@ -112,32 +149,44 @@ function scheduleWebTone(
 }
 
 function playWebCue(cue: TimerSoundCue): void {
+  ensureWebAudioSessionPlayback();
   const ctx = getWebAudioContext();
   if (!ctx) {
     return;
   }
+
+  const dispatch = () => {
+    try {
+      primeWebAudioContext(ctx);
+      switch (cue) {
+        case 'countdown':
+          scheduleWebTone(ctx, 880, 0, 0.12, 0.2);
+          break;
+        case 'work_start':
+          scheduleWebTone(ctx, 1046, 0, 0.09, 0.24);
+          scheduleWebTone(ctx, 1318, 0.105, 0.18, 0.24);
+          break;
+        case 'rest_start':
+          scheduleWebTone(ctx, 784, 0, 0.09, 0.2);
+          scheduleWebTone(ctx, 523, 0.105, 0.2, 0.2);
+          break;
+        case 'complete':
+          scheduleWebTone(ctx, 523.25, 0, 0.14, 0.22);
+          scheduleWebTone(ctx, 659.25, 0.13, 0.14, 0.22);
+          scheduleWebTone(ctx, 783.99, 0.26, 0.28, 0.24);
+          break;
+      }
+    } catch {
+      // Ignore browser audio errors
+    }
+  };
+
   try {
     if (ctx.state === 'suspended') {
-      void ctx.resume().catch(() => {});
+      void ctx.resume().then(dispatch, () => {});
+      return;
     }
-    switch (cue) {
-      case 'countdown':
-        scheduleWebTone(ctx, 880, 0, 0.12, 0.2);
-        break;
-      case 'work_start':
-        scheduleWebTone(ctx, 1046, 0, 0.09, 0.24);
-        scheduleWebTone(ctx, 1318, 0.105, 0.18, 0.24);
-        break;
-      case 'rest_start':
-        scheduleWebTone(ctx, 784, 0, 0.09, 0.2);
-        scheduleWebTone(ctx, 523, 0.105, 0.2, 0.2);
-        break;
-      case 'complete':
-        scheduleWebTone(ctx, 523.25, 0, 0.14, 0.22);
-        scheduleWebTone(ctx, 659.25, 0.13, 0.14, 0.22);
-        scheduleWebTone(ctx, 783.99, 0.26, 0.28, 0.24);
-        break;
-    }
+    dispatch();
   } catch {
     // Ignore browser audio errors
   }
@@ -251,9 +300,20 @@ function triggerHapticCue(cue: TimerSoundCue): void {
 
 export function unlockTimerAudio(): void {
   if (Platform.OS === 'web') {
+    ensureWebAudioSessionPlayback();
     const ctx = getWebAudioContext();
-    if (ctx && ctx.state === 'suspended') {
-      void ctx.resume().catch(() => {});
+    if (!ctx) {
+      return;
+    }
+    try {
+      primeWebAudioContext(ctx);
+      if (ctx.state === 'suspended') {
+        void ctx.resume().then(() => {
+          primeWebAudioContext(ctx);
+        }, () => {});
+      }
+    } catch {
+      // Ignore browser unlock errors.
     }
     return;
   }
