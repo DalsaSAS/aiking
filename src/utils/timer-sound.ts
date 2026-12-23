@@ -20,6 +20,30 @@ interface HapticsModuleLike {
   NotificationFeedbackType?: { Success?: unknown };
 }
 
+interface WebAudioSlot {
+  el: HTMLAudioElement;
+  unlocked: boolean;
+  playGen: number;
+}
+
+const SOUND_ASSETS: Record<TimerSoundCue, () => unknown> = {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  countdown: () => require('../../assets/sounds/countdown.wav'),
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  work_start: () => require('../../assets/sounds/work-start.wav'),
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  rest_start: () => require('../../assets/sounds/rest-start.wav'),
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  complete: () => require('../../assets/sounds/complete.wav'),
+};
+
+const ALL_CUES: readonly TimerSoundCue[] = [
+  'countdown',
+  'work_start',
+  'rest_start',
+  'complete',
+];
+
 let cachedExpoAudio: ExpoAudioModuleLike | null | undefined;
 let cachedHaptics: HapticsModuleLike | null | undefined;
 let nativePlayers: Partial<Record<TimerSoundCue, NativeAudioPlayerLike>> | null =
@@ -28,6 +52,53 @@ let nativeAudioModeConfigured = false;
 let webAudioContext: AudioContext | null = null;
 let webAudioSessionConfigured = false;
 let webAudioUnlocked = false;
+let webAudioSlots: Partial<Record<TimerSoundCue, WebAudioSlot>> | null = null;
+
+function resolveWebAssetUrl(mod: unknown): string | null {
+  if (typeof mod === 'string' && mod.length > 0) {
+    return mod;
+  }
+  if (mod && typeof mod === 'object') {
+    const rec = mod as { uri?: unknown; default?: unknown };
+    if (typeof rec.uri === 'string' && rec.uri.length > 0) {
+      return rec.uri;
+    }
+    if (typeof rec.default === 'string' && rec.default.length > 0) {
+      return rec.default;
+    }
+  }
+  return null;
+}
+
+function getWebAudioSlots(): Partial<Record<TimerSoundCue, WebAudioSlot>> | null {
+  if (Platform.OS !== 'web') {
+    return null;
+  }
+  if (webAudioSlots) {
+    return webAudioSlots;
+  }
+  if (typeof Audio !== 'function') {
+    return null;
+  }
+  const slots: Partial<Record<TimerSoundCue, WebAudioSlot>> = {};
+  for (const cue of ALL_CUES) {
+    try {
+      const url = resolveWebAssetUrl(SOUND_ASSETS[cue]());
+      if (!url) {
+        continue;
+      }
+      const el = new Audio(url);
+      el.preload = 'auto';
+      (el as HTMLAudioElement & { playsInline?: boolean }).playsInline = true;
+      el.setAttribute?.('playsinline', '');
+      slots[cue] = { el, unlocked: false, playGen: 0 };
+    } catch {
+      // Ignore individual element init errors; Web Audio fallback handles it.
+    }
+  }
+  webAudioSlots = slots;
+  return webAudioSlots;
+}
 
 function ensureWebAudioSessionPlayback(): void {
   if (Platform.OS !== 'web' || webAudioSessionConfigured) {
@@ -148,7 +219,7 @@ function scheduleWebTone(
   osc.stop(end + 0.01);
 }
 
-function playWebCue(cue: TimerSoundCue): void {
+function playWebOscillatorCue(cue: TimerSoundCue): void {
   ensureWebAudioSessionPlayback();
   const ctx = getWebAudioContext();
   if (!ctx) {
@@ -189,6 +260,42 @@ function playWebCue(cue: TimerSoundCue): void {
     dispatch();
   } catch {
     // Ignore browser audio errors
+  }
+}
+
+function playWebCue(cue: TimerSoundCue): void {
+  ensureWebAudioSessionPlayback();
+  const slots = getWebAudioSlots();
+  const slot = slots?.[cue];
+  if (!slot) {
+    playWebOscillatorCue(cue);
+    return;
+  }
+
+  try {
+    slot.playGen += 1;
+    slot.el.muted = false;
+    slot.el.volume = 1;
+    try {
+      slot.el.currentTime = 0;
+    } catch {
+      // Ignore seek error before metadata loads.
+    }
+    const playResult = slot.el.play();
+    if (playResult && typeof playResult.then === 'function') {
+      void playResult.then(
+        () => {
+          slot.unlocked = true;
+        },
+        () => {
+          playWebOscillatorCue(cue);
+        }
+      );
+    } else {
+      slot.unlocked = true;
+    }
+  } catch {
+    playWebOscillatorCue(cue);
   }
 }
 
@@ -298,9 +405,55 @@ function triggerHapticCue(cue: TimerSoundCue): void {
   }
 }
 
-export function unlockTimerAudio(): void {
+export function unlockTimerAudio(skipCue?: TimerSoundCue): void {
   if (Platform.OS === 'web') {
     ensureWebAudioSessionPlayback();
+
+    const slots = getWebAudioSlots();
+    if (slots) {
+      for (const cue of ALL_CUES) {
+        if (cue === skipCue) {
+          continue;
+        }
+        const slot = slots[cue];
+        if (!slot || slot.unlocked) {
+          continue;
+        }
+        try {
+          const gen = ++slot.playGen;
+          slot.el.muted = true;
+          const playResult = slot.el.play();
+          if (playResult && typeof playResult.then === 'function') {
+            void playResult.then(
+              () => {
+                slot.unlocked = true;
+                if (slot.playGen === gen) {
+                  slot.el.pause();
+                  try {
+                    slot.el.currentTime = 0;
+                  } catch {
+                    // Ignore seek error.
+                  }
+                  slot.el.muted = false;
+                }
+              },
+              () => {
+                if (slot.playGen === gen) {
+                  slot.el.muted = false;
+                }
+              }
+            );
+          } else {
+            slot.unlocked = true;
+            slot.el.pause();
+            slot.el.muted = false;
+          }
+        } catch {
+          slot.el.muted = false;
+        }
+      }
+    }
+
     const ctx = getWebAudioContext();
     if (!ctx) {
       return;
@@ -308,9 +461,12 @@ export function unlockTimerAudio(): void {
     try {
       primeWebAudioContext(ctx);
       if (ctx.state === 'suspended') {
-        void ctx.resume().then(() => {
-          primeWebAudioContext(ctx);
-        }, () => {});
+        void ctx.resume().then(
+          () => {
+            primeWebAudioContext(ctx);
+          },
+          () => {}
+        );
       }
     } catch {
       // Ignore browser unlock errors.

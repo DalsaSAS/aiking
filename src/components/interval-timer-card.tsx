@@ -316,8 +316,8 @@ export function IntervalTimerCard() {
       setEditingKey(null);
       setEditingDraft('');
     }
-    unlockTimerAudio();
     const started = startTimerSnapshot(configRef.current);
+    unlockTimerAudio(configRef.current.muted ? undefined : started.cue);
     commitSnapshot(started.snapshot);
     lastTickMsRef.current = Date.now();
     setIsRunning(true);
