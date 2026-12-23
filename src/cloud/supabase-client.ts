@@ -364,6 +364,31 @@ export async function adminDeleteCloudUser(
   );
 }
 
+export async function adminRenameCloudUser(
+  token: string,
+  targetUserId: string,
+  newUsername: string
+): Promise<{
+  id: string;
+  username: string;
+  oldUsername?: string;
+  updatedRoutes: number;
+}> {
+  return fetchJson<{
+    id: string;
+    username: string;
+    oldUsername?: string;
+    updatedRoutes: number;
+  }>('/rest/v1/rpc/admin_rename_user', {
+    method: 'POST',
+    body: JSON.stringify({
+      p_token: token,
+      p_target_user_id: targetUserId,
+      p_new_username: newUsername,
+    }),
+  });
+}
+
 export async function fetchCloudWalls(
   since?: string | null
 ): Promise<CloudWallRow[]> {

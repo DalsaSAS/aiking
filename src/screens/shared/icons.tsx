@@ -719,3 +719,151 @@ export function UsersIcon({ size = 20, color = '#0F172A' }: IconProps) {
     </Svg>
   );
 }
+
+export function TimerIcon({ size = 20, color = '#0F172A' }: IconProps) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Line
+        x1="10"
+        y1="2.5"
+        x2="14"
+        y2="2.5"
+        stroke={color}
+        strokeWidth={2}
+        strokeLinecap="round"
+      />
+      <Line
+        x1="12"
+        y1="2.5"
+        x2="12"
+        y2="5.5"
+        stroke={color}
+        strokeWidth={2}
+        strokeLinecap="round"
+      />
+      <Circle cx="12" cy="13.5" r="8" stroke={color} strokeWidth={2} />
+      <Line
+        x1="12"
+        y1="13.5"
+        x2="15.2"
+        y2="10.3"
+        stroke={color}
+        strokeWidth={2}
+        strokeLinecap="round"
+      />
+      <Line
+        x1="18.2"
+        y1="7.3"
+        x2="20"
+        y2="5.5"
+        stroke={color}
+        strokeWidth={2}
+        strokeLinecap="round"
+      />
+    </Svg>
+  );
+}
+
+export function VolumeOnIcon({ size = 20, color = '#0F172A' }: IconProps) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Path
+        d="M11 5L6 9H3v6h3l5 4V5z"
+        stroke={color}
+        strokeWidth={2}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <Path
+        d="M15.54 8.46a5 5 0 0 1 0 7.07"
+        stroke={color}
+        strokeWidth={2}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <Path
+        d="M19.07 4.93a10 10 0 0 1 0 14.14"
+        stroke={color}
+        strokeWidth={2}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </Svg>
+  );
+}
+
+export function VolumeOffIcon({ size = 20, color = '#0F172A' }: IconProps) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Path
+        d="M11 5L6 9H3v6h3l5 4V5z"
+        stroke={color}
+        strokeWidth={2}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <Line
+        x1="22"
+        y1="9"
+        x2="16"
+        y2="15"
+        stroke={color}
+        strokeWidth={2}
+        strokeLinecap="round"
+      />
+      <Line
+        x1="16"
+        y1="9"
+        x2="22"
+        y2="15"
+        stroke={color}
+        strokeWidth={2}
+        strokeLinecap="round"
+      />
+    </Svg>
+  );
+}
+
+export function PlayIcon({ size = 20, color = '#FFFFFF' }: IconProps) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Polygon
+        points="6,4 20,12 6,20"
+        fill={color}
+        stroke={color}
+        strokeWidth={1.6}
+        strokeLinejoin="round"
+      />
+    </Svg>
+  );
+}
+
+export function PauseIcon({ size = 20, color = '#FFFFFF' }: IconProps) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Rect x="6" y="4" width="4.2" height="16" rx="1.2" fill={color} />
+      <Rect x="13.8" y="4" width="4.2" height="16" rx="1.2" fill={color} />
+    </Svg>
+  );
+}
+
+export function ResetIcon({ size = 20, color = '#0F172A' }: IconProps) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Path
+        d="M3 12a9 9 0 1 0 2.64-6.36L3 8.2"
+        stroke={color}
+        strokeWidth={2}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <Path
+        d="M3 3.5V8.2H7.7"
+        stroke={color}
+        strokeWidth={2}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </Svg>
+  );
+}

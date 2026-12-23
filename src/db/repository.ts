@@ -42,6 +42,11 @@ import {
   serializeWallBackup,
 } from '@/utils/backup';
 import { filterRoutesByGradeAndQuery } from '@/utils/font-grades';
+import {
+  DEFAULT_INTERVAL_TIMER_CONFIG,
+  clampTimerConfig,
+  type IntervalTimerConfig,
+} from '@/utils/interval-timer';
 import { parseSetterNames } from '@/utils/setters';
 import { getDatabase, withDbTransaction } from './database';
 
@@ -1497,6 +1502,37 @@ export async function saveCloudSettingsPatch(
     }
   });
   return getCloudSettings();
+}
+
+const INTERVAL_TIMER_SETTINGS_KEY = 'interval_timer_config';
+
+export async function getIntervalTimerConfig(): Promise<IntervalTimerConfig> {
+  const db = await getDatabase();
+  const row = await db.getFirstAsync<{ value: string }>(
+    'SELECT value FROM cloud_settings WHERE key = ?',
+    [INTERVAL_TIMER_SETTINGS_KEY]
+  );
+  if (!row?.value) {
+    return { ...DEFAULT_INTERVAL_TIMER_CONFIG };
+  }
+  try {
+    const parsed = JSON.parse(row.value) as Partial<IntervalTimerConfig>;
+    return clampTimerConfig(parsed && typeof parsed === 'object' ? parsed : {});
+  } catch {
+    return { ...DEFAULT_INTERVAL_TIMER_CONFIG };
+  }
+}
+
+export async function saveIntervalTimerConfig(
+  config: IntervalTimerConfig
+): Promise<IntervalTimerConfig> {
+  const clamped = clampTimerConfig(config);
+  const db = await getDatabase();
+  await db.runAsync(
+    'INSERT OR REPLACE INTO cloud_settings (key, value) VALUES (?, ?)',
+    [INTERVAL_TIMER_SETTINGS_KEY, JSON.stringify(clamped)]
+  );
+  return clamped;
 }
 
 export async function enqueueSyncItem(item: {

@@ -19,7 +19,7 @@
     "android": {
       "package": "com.aiking.wall",
       "adaptiveIcon": {
-        "backgroundColor": "#F1F3F0",
+        "backgroundColor": "#EC1C3E",
         "foregroundImage": "./assets/images/android-icon-foreground.png",
         "backgroundImage": "./assets/images/android-icon-background.png",
         "monochromeImage": "./assets/images/android-icon-monochrome.png"
@@ -51,7 +51,7 @@
       [
         "expo-splash-screen",
         {
-          "backgroundColor": "#F1F3F0",
+          "backgroundColor": "#EC1C3E",
           "image": "./assets/images/splash-icon.png",
           "imageWidth": 140
         }
@@ -66,7 +66,8 @@
       "expo-image",
       "expo-image-picker",
       "expo-media-library",
-      "expo-sharing"
+      "expo-sharing",
+      "expo-audio"
     ],
     "experiments": {
       "typedRoutes": true,

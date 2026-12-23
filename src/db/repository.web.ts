@@ -34,6 +34,11 @@ import {
   serializeWallBackup,
 } from '@/utils/backup';
 import { filterRoutesByGradeAndQuery } from '@/utils/font-grades';
+import {
+  DEFAULT_INTERVAL_TIMER_CONFIG,
+  clampTimerConfig,
+  type IntervalTimerConfig,
+} from '@/utils/interval-timer';
 import { parseSetterNames } from '@/utils/setters';
 import {
   base64ToDataUri,
@@ -862,6 +867,47 @@ export async function saveCloudSettingsPatch(
   };
   await persistWebState({ ...state, cloudSettings: nextSettings });
   return getCloudSettings();
+}
+
+const WEB_INTERVAL_TIMER_STORAGE_KEY = 'bclimb_interval_timer_v1';
+let memoryIntervalTimerConfig: IntervalTimerConfig | null = null;
+
+export async function getIntervalTimerConfig(): Promise<IntervalTimerConfig> {
+  try {
+    const storage = globalThis.localStorage;
+    if (storage) {
+      const raw = storage.getItem(WEB_INTERVAL_TIMER_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as Partial<IntervalTimerConfig>;
+        const clamped = clampTimerConfig(
+          parsed && typeof parsed === 'object' ? parsed : {}
+        );
+        memoryIntervalTimerConfig = clamped;
+        return clamped;
+      }
+    }
+  } catch {
+    // Fallback to in-memory config
+  }
+  return memoryIntervalTimerConfig
+    ? { ...memoryIntervalTimerConfig }
+    : { ...DEFAULT_INTERVAL_TIMER_CONFIG };
+}
+
+export async function saveIntervalTimerConfig(
+  config: IntervalTimerConfig
+): Promise<IntervalTimerConfig> {
+  const clamped = clampTimerConfig(config);
+  memoryIntervalTimerConfig = clamped;
+  try {
+    globalThis.localStorage?.setItem(
+      WEB_INTERVAL_TIMER_STORAGE_KEY,
+      JSON.stringify(clamped)
+    );
+  } catch {
+    // Ignore storage quota/availability errors
+  }
+  return clamped;
 }
 
 export async function enqueueSyncItem(item: {

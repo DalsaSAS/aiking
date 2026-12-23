@@ -22,10 +22,12 @@ import {
   loginCloudAccount,
   logoutCloudAccount,
   registerCloudAccount,
+  renameCloudUser,
   resetCloudUserPassword,
   setCloudUserRole,
   syncWithCloud,
 } from '@/cloud/sync-service';
+import { IntervalTimerCard } from '@/components/interval-timer-card';
 import {
   getCloudSettings,
   listAllRoutes,
@@ -40,8 +42,10 @@ import {
 } from '@/screens/shared/home-doodle-icons';
 import {
   CloseIcon,
+  EditIcon,
   LockIcon,
   MoreDotsIcon,
+  TimerIcon,
   TrashIcon,
   UsersIcon,
 } from '@/screens/shared/icons';
@@ -74,6 +78,7 @@ const ITALIAN_SHORT_MONTHS = [
 ] as const;
 
 type AuthMode = 'login' | 'register';
+type HomeBottomView = 'timer' | 'users';
 
 function formatPlural(
   count: number,
@@ -215,7 +220,10 @@ export function HomeScreen() {
   const [authError, setAuthError] = useState<string | null>(null);
   const [logoutBusy, setLogoutBusy] = useState(false);
 
+  const [homeBottomView, setHomeBottomView] = useState<HomeBottomView>('timer');
   const [managedMember, setManagedMember] = useState<CloudMember | null>(null);
+  const [renameOpen, setRenameOpen] = useState(false);
+  const [renameDraft, setRenameDraft] = useState('');
   const [resetPasswordOpen, setResetPasswordOpen] = useState(false);
   const [resetPasswordDraft, setResetPasswordDraft] = useState('');
   const [adminActionBusy, setAdminActionBusy] = useState(false);
@@ -330,6 +338,12 @@ export function HomeScreen() {
     cloudSettings?.username?.trim() ||
     cloudSettings?.defaultSetterName?.trim() ||
     (cloudSettings?.role === 'admin' ? 'Admin' : 'Amico');
+
+  useEffect(() => {
+    if (!isAdmin && homeBottomView !== 'timer') {
+      setHomeBottomView('timer');
+    }
+  }, [homeBottomView, isAdmin]);
 
   const handleOpenCollection = useCallback(
     (mode: 'favorites' | 'completed' | 'mine') => {
@@ -468,6 +482,8 @@ export function HomeScreen() {
   const handleOpenMemberModal = useCallback((member: CloudMember) => {
     void Haptics.selectionAsync();
     setManagedMember(member);
+    setRenameOpen(false);
+    setRenameDraft(member.displayName ?? '');
     setResetPasswordOpen(false);
     setResetPasswordDraft('');
     setAdminActionError(null);
@@ -478,10 +494,67 @@ export function HomeScreen() {
       return;
     }
     setManagedMember(null);
+    setRenameOpen(false);
+    setRenameDraft('');
     setResetPasswordOpen(false);
     setResetPasswordDraft('');
     setAdminActionError(null);
   }, [adminActionBusy]);
+
+  const handleSaveRenameMember = useCallback(async () => {
+    if (!managedMember || adminActionBusy) {
+      return;
+    }
+    const targetId = managedMember.userId ?? managedMember.deviceId;
+    if (!targetId) {
+      setAdminActionError('ID utente non disponibile.');
+      return;
+    }
+    const trimmedName = renameDraft.trim();
+    const currentName = (managedMember.displayName ?? '').trim();
+    if (trimmedName.length < 2 || trimmedName.length > 30) {
+      setAdminActionError('Il nome utente deve avere tra 2 e 30 caratteri.');
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+      return;
+    }
+    if (trimmedName.includes(',')) {
+      setAdminActionError('Il nome utente non può contenere virgole.');
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+      return;
+    }
+    if (trimmedName === currentName) {
+      setAdminActionError('Inserisci un nome utente diverso da quello attuale.');
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+      return;
+    }
+
+    setAdminActionBusy(true);
+    setAdminActionError(null);
+    try {
+      const result = await renameCloudUser(targetId, trimmedName);
+      setManagedMember(null);
+      setRenameOpen(false);
+      setRenameDraft('');
+      setResetPasswordOpen(false);
+      setResetPasswordDraft('');
+      await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      await loadData(false);
+      const updatedSuffix =
+        result.updatedRoutes > 0
+          ? ` (${formatPlural(result.updatedRoutes, 'tracciato aggiornato', 'tracciati aggiornati')})`
+          : '';
+      setAdminFeedback(`Nome aggiornato in "${result.username}"${updatedSuffix}.`);
+    } catch (error) {
+      const message =
+        error instanceof Error && error.message.trim().length > 0
+          ? error.message
+          : 'Impossibile cambiare il nome utente.';
+      setAdminActionError(message);
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+    } finally {
+      setAdminActionBusy(false);
+    }
+  }, [adminActionBusy, loadData, managedMember, renameDraft]);
 
   const handleSaveResetPassword = useCallback(async () => {
     if (!managedMember || adminActionBusy) {
@@ -504,6 +577,8 @@ export function HomeScreen() {
       await resetCloudUserPassword(targetId, resetPasswordDraft);
       const memberName = managedMember.displayName || 'utente';
       setManagedMember(null);
+      setRenameOpen(false);
+      setRenameDraft('');
       setResetPasswordOpen(false);
       setResetPasswordDraft('');
       await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
@@ -538,6 +613,8 @@ export function HomeScreen() {
       await setCloudUserRole(targetId, nextRole);
       const memberName = managedMember.displayName || 'utente';
       setManagedMember(null);
+      setRenameOpen(false);
+      setRenameDraft('');
       setResetPasswordOpen(false);
       setResetPasswordDraft('');
       await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
@@ -569,6 +646,8 @@ export function HomeScreen() {
         await deleteCloudUser(targetId);
         const memberName = member.displayName || 'utente';
         setManagedMember(null);
+        setRenameOpen(false);
+        setRenameDraft('');
         setResetPasswordOpen(false);
         setResetPasswordDraft('');
         await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
@@ -981,53 +1060,124 @@ export function HomeScreen() {
         </View>
       ) : null}
 
-      {/* Registered Users Section */}
+      {/* Bottom Section: Timer Intervalli (or Admin Timer | Utenti toggle) */}
       <View style={styles.sectionBlock}>
-        <View style={styles.sectionHeaderRow}>
-          <View style={styles.sectionTitleGroup}>
-            <UsersIcon size={15} color={colors.mutedText} />
-            <Text style={[styles.sectionTitle, { color: colors.mutedText }]}>
-              UTENTI REGISTRATI
-            </Text>
-            {sortedMembers.length > 0 ? (
-              <View
-                style={[
-                  styles.countPill,
-                  {
-                    backgroundColor: colors.card,
-                    borderColor: colors.border,
-                  },
+        {isAdmin ? (
+          <View style={styles.sectionHeaderRow}>
+            <View
+              style={[
+                styles.bottomSegmentTrack,
+                { backgroundColor: colors.card, borderColor: colors.border },
+                isLight && styles.cardShadowLight,
+              ]}
+            >
+              {(
+                [
+                  { key: 'timer', label: 'Timer' },
+                  { key: 'users', label: 'Utenti' },
+                ] as const
+              ).map((tab) => {
+                const active = homeBottomView === tab.key;
+                return (
+                  <Pressable
+                    key={tab.key}
+                    onPress={() => {
+                      if (homeBottomView === tab.key) {
+                        return;
+                      }
+                      void Haptics.selectionAsync();
+                      setHomeBottomView(tab.key);
+                    }}
+                    accessibilityRole="tab"
+                    accessibilityState={{ selected: active }}
+                    style={({ pressed }) => [
+                      styles.bottomSegmentButton,
+                      active && { backgroundColor: colors.accentCta },
+                      pressed && !active && { opacity: 0.72 },
+                    ]}
+                  >
+                    {tab.key === 'timer' ? (
+                      <TimerIcon
+                        size={14}
+                        color={active ? '#FFFFFF' : colors.mutedText}
+                      />
+                    ) : (
+                      <UsersIcon
+                        size={14}
+                        color={active ? '#FFFFFF' : colors.mutedText}
+                      />
+                    )}
+                    <Text
+                      style={[
+                        styles.bottomSegmentText,
+                        { color: active ? '#FFFFFF' : colors.mutedText },
+                      ]}
+                    >
+                      {tab.label}
+                    </Text>
+                    {tab.key === 'users' && sortedMembers.length > 0 ? (
+                      <View
+                        style={[
+                          styles.segmentCountPill,
+                          {
+                            backgroundColor: active
+                              ? 'rgba(255, 255, 255, 0.24)'
+                              : colors.surface,
+                          },
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.segmentCountPillText,
+                            { color: active ? '#FFFFFF' : colors.text },
+                          ]}
+                        >
+                          {sortedMembers.length}
+                        </Text>
+                      </View>
+                    ) : null}
+                  </Pressable>
+                );
+              })}
+            </View>
+
+            {homeBottomView === 'users' ? (
+              <Pressable
+                onPress={handleManualRefresh}
+                disabled={refreshing}
+                hitSlop={10}
+                accessibilityRole="button"
+                accessibilityLabel="Aggiorna utenti registrati"
+                style={({ pressed }) => [
+                  styles.refreshButton,
+                  { opacity: pressed ? 0.65 : 1 },
                 ]}
               >
-                <Text style={[styles.countPillText, { color: colors.text }]}>
-                  {sortedMembers.length}
-                </Text>
-              </View>
+                {refreshing ? (
+                  <ActivityIndicator size="small" color={colors.accentCta} />
+                ) : (
+                  <Text
+                    style={[
+                      styles.refreshButtonText,
+                      { color: colors.accentCta },
+                    ]}
+                  >
+                    Aggiorna
+                  </Text>
+                )}
+              </Pressable>
             ) : null}
           </View>
-
-          <Pressable
-            onPress={handleManualRefresh}
-            disabled={refreshing}
-            hitSlop={10}
-            accessibilityRole="button"
-            accessibilityLabel="Aggiorna utenti registrati"
-            style={({ pressed }) => [
-              styles.refreshButton,
-              { opacity: pressed ? 0.65 : 1 },
-            ]}
-          >
-            {refreshing ? (
-              <ActivityIndicator size="small" color={colors.accentCta} />
-            ) : (
-              <Text
-                style={[styles.refreshButtonText, { color: colors.accentCta }]}
-              >
-                Aggiorna
+        ) : (
+          <View style={styles.sectionHeaderRow}>
+            <View style={styles.sectionTitleGroup}>
+              <TimerIcon size={15} color={colors.mutedText} />
+              <Text style={[styles.sectionTitle, { color: colors.mutedText }]}>
+                TIMER INTERVALLI
               </Text>
-            )}
-          </Pressable>
-        </View>
+            </View>
+          </View>
+        )}
 
         {adminFeedback ? (
           <View
@@ -1053,7 +1203,9 @@ export function HomeScreen() {
           </View>
         ) : null}
 
-        {loading && sortedMembers.length === 0 ? (
+        {!isAdmin || homeBottomView === 'timer' ? (
+          <IntervalTimerCard />
+        ) : loading && sortedMembers.length === 0 ? (
           <View
             style={[
               styles.groupCardWrapper,
@@ -1345,13 +1497,120 @@ export function HomeScreen() {
                   </Text>
                 ) : null}
 
+                {/* Action 0: Rename username */}
+                <View style={styles.modalSection}>
+                  <Pressable
+                    disabled={adminActionBusy}
+                    onPress={() => {
+                      void Haptics.selectionAsync();
+                      setRenameOpen((prev) => {
+                        const next = !prev;
+                        if (next) {
+                          setRenameDraft(managedMember.displayName ?? '');
+                          setResetPasswordOpen(false);
+                        }
+                        return next;
+                      });
+                      setAdminActionError(null);
+                    }}
+                    accessibilityRole="button"
+                    accessibilityLabel="Cambia nome utente"
+                    style={({ pressed }) => [
+                      styles.modalActionButton,
+                      {
+                        backgroundColor: colors.surface,
+                        borderColor: renameOpen
+                          ? colors.accentCta
+                          : colors.border,
+                        opacity: adminActionBusy ? 0.5 : pressed ? 0.8 : 1,
+                      },
+                    ]}
+                  >
+                    <EditIcon size={16} color={colors.text} />
+                    <Text
+                      style={[
+                        styles.modalActionButtonText,
+                        { color: colors.text },
+                      ]}
+                    >
+                      Cambia nome utente
+                    </Text>
+                  </Pressable>
+
+                  {renameOpen ? (
+                    <View style={styles.resetPasswordBox}>
+                      <TextInput
+                        value={renameDraft}
+                        onChangeText={(text) => {
+                          setRenameDraft(text);
+                          if (adminActionError) setAdminActionError(null);
+                        }}
+                        placeholder="Nuovo nome utente"
+                        placeholderTextColor={colors.mutedText}
+                        autoCapitalize="none"
+                        autoCorrect={false}
+                        maxLength={30}
+                        editable={!adminActionBusy}
+                        onSubmitEditing={() => {
+                          void handleSaveRenameMember();
+                        }}
+                        style={[
+                          styles.loginInput,
+                          {
+                            backgroundColor: colors.surface,
+                            borderColor: colors.border,
+                            color: colors.text,
+                          },
+                        ]}
+                      />
+                      <Text
+                        style={[
+                          styles.loginHelperText,
+                          { color: colors.mutedText },
+                        ]}
+                      >
+                        Aggiorna anche il tag tracciatore sui suoi tracciati.
+                      </Text>
+                      <Pressable
+                        disabled={adminActionBusy}
+                        onPress={() => {
+                          void handleSaveRenameMember();
+                        }}
+                        accessibilityRole="button"
+                        accessibilityLabel="Salva nome"
+                        style={({ pressed }) => [
+                          styles.modalPrimaryButton,
+                          {
+                            backgroundColor: colors.accentCta,
+                            opacity: adminActionBusy ? 0.55 : pressed ? 0.85 : 1,
+                          },
+                        ]}
+                      >
+                        {adminActionBusy ? (
+                          <ActivityIndicator size="small" color="#FFFFFF" />
+                        ) : (
+                          <Text style={styles.modalPrimaryButtonText}>
+                            Salva nome
+                          </Text>
+                        )}
+                      </Pressable>
+                    </View>
+                  ) : null}
+                </View>
+
                 {/* Action 1: Reset password */}
                 <View style={styles.modalSection}>
                   <Pressable
                     disabled={adminActionBusy}
                     onPress={() => {
                       void Haptics.selectionAsync();
-                      setResetPasswordOpen((prev) => !prev);
+                      setResetPasswordOpen((prev) => {
+                        const next = !prev;
+                        if (next) {
+                          setRenameOpen(false);
+                        }
+                        return next;
+                      });
                       setAdminActionError(null);
                     }}
                     accessibilityRole="button"
@@ -1648,6 +1907,40 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '700',
     letterSpacing: 0.7,
+  },
+  bottomSegmentTrack: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderRadius: 12,
+    borderWidth: 1,
+    padding: 3,
+    gap: 4,
+  },
+  bottomSegmentButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    height: 34,
+    paddingHorizontal: 13,
+    borderRadius: 9,
+  },
+  bottomSegmentText: {
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  segmentCountPill: {
+    minWidth: 19,
+    height: 18,
+    borderRadius: 9,
+    paddingHorizontal: 5,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  segmentCountPillText: {
+    fontSize: 10,
+    fontWeight: '800',
+    fontVariant: ['tabular-nums'],
   },
   countPill: {
     minWidth: 22,

@@ -35,6 +35,7 @@ import { isCloudConfigured } from './config';
 import { computeMaxUpdatedAt, normalizeRouteListIds } from './permissions';
 import {
   adminDeleteCloudUser,
+  adminRenameCloudUser,
   adminResetCloudUserPassword,
   adminSetCloudUserRole,
   fetchCloudHolds,
@@ -333,6 +334,41 @@ export async function deleteCloudUser(targetUserId: string): Promise<void> {
   const token = await requireAdminSessionToken();
   await adminDeleteCloudUser(token, targetUserId);
   await syncWithCloud(false);
+}
+
+export async function renameCloudUser(
+  targetUserId: string,
+  newUsername: string
+): Promise<{ id: string; username: string; updatedRoutes: number }> {
+  if (!isCloudConfigured()) {
+    throw new Error('Cloud Supabase non configurato.');
+  }
+  const settings = await getCloudSettings();
+  const token = settings.sessionToken.trim();
+  if (settings.role !== 'admin' || !token) {
+    throw new Error('Solo gli Admin possono gestire gli utenti.');
+  }
+  const trimmedName = newUsername.trim();
+  if (!trimmedName) {
+    throw new Error('Il nome utente non può essere vuoto.');
+  }
+
+  const res = await adminRenameCloudUser(token, targetUserId, trimmedName);
+
+  if (targetUserId === settings.userId) {
+    await saveCloudSettingsPatch({
+      username: res.username,
+      defaultSetterName: res.username,
+    });
+  }
+
+  await syncWithCloud(true);
+
+  return {
+    id: res.id,
+    username: res.username,
+    updatedRoutes: res.updatedRoutes,
+  };
 }
 
 async function flushPendingSyncQueue(): Promise<{
